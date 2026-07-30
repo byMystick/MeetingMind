@@ -1,0 +1,146 @@
+from collections.abc import Callable
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
+from redis import Redis
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.config import Settings, get_settings
+from app.db import get_db
+from app.jobs import enqueue_preparation
+from app.media import InvalidMediaError, LocalStorage, UploadTooLargeError, get_storage
+from app.models import MediaAsset
+from app.schemas import HealthOut, MeetingDetailOut, MeetingSummaryOut
+from app.services import (
+    create_meeting,
+    create_retry_job,
+    get_meeting,
+    list_meetings,
+    mark_enqueue_failed,
+)
+
+router = APIRouter()
+
+
+def get_enqueue() -> Callable[[str, str], None]:
+    return enqueue_preparation
+
+
+@router.get("/health", response_model=HealthOut)
+def health() -> HealthOut:
+    return HealthOut(status="ok")
+
+
+@router.get("/ready", response_model=HealthOut)
+def readiness(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> HealthOut:
+    try:
+        db.execute(text("SELECT 1"))
+        Redis.from_url(settings.redis_url).ping()
+        get_storage().root.mkdir(parents=True, exist_ok=True)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Service dependencies are not ready") from exc
+    return HealthOut(status="ready")
+
+
+@router.get("/api/meetings", response_model=list[MeetingSummaryOut])
+def meetings_index(db: Session = Depends(get_db)) -> list[MeetingSummaryOut]:
+    return [MeetingSummaryOut.model_validate(item) for item in list_meetings(db)]
+
+
+@router.post(
+    "/api/meetings",
+    response_model=MeetingDetailOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def meetings_create(
+    title: str = Form(...),
+    description: str | None = Form(None),
+    language: str = Form("ru"),
+    media: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    storage: LocalStorage = Depends(get_storage),
+    enqueue: Callable[[str, str], None] = Depends(get_enqueue),
+) -> MeetingDetailOut:
+    try:
+        meeting, job = create_meeting(
+            db,
+            storage,
+            settings,
+            title=title,
+            description=description,
+            language=language,
+            original_name=media.filename,
+            stream=media.file,
+        )
+    except (InvalidMediaError, UploadTooLargeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="Не удалось сохранить встречу.") from exc
+
+    try:
+        enqueue(meeting.id, job.id)
+    except Exception as exc:
+        mark_enqueue_failed(db, meeting.id, job.id)
+        raise HTTPException(
+            status_code=503, detail="Не удалось поставить запись в очередь."
+        ) from exc
+
+    created = get_meeting(db, meeting.id)
+    if created is None:
+        raise HTTPException(status_code=500, detail="Встреча не найдена после создания.")
+    return MeetingDetailOut.model_validate(created)
+
+
+@router.get("/api/meetings/{meeting_id}", response_model=MeetingDetailOut)
+def meetings_show(meeting_id: str, db: Session = Depends(get_db)) -> MeetingDetailOut:
+    meeting = get_meeting(db, meeting_id)
+    if meeting is None:
+        raise HTTPException(status_code=404, detail="Встреча не найдена.")
+    return MeetingDetailOut.model_validate(meeting)
+
+
+@router.post("/api/meetings/{meeting_id}/retry", response_model=MeetingDetailOut)
+def meetings_retry(
+    meeting_id: str,
+    db: Session = Depends(get_db),
+    enqueue: Callable[[str, str], None] = Depends(get_enqueue),
+) -> MeetingDetailOut:
+    meeting = get_meeting(db, meeting_id)
+    if meeting is None:
+        raise HTTPException(status_code=404, detail="Встреча не найдена.")
+    if meeting.status != "failed":
+        raise HTTPException(status_code=409, detail="Повтор доступен только после ошибки.")
+    job = create_retry_job(db, meeting)
+    try:
+        enqueue(meeting.id, job.id)
+    except Exception as exc:
+        mark_enqueue_failed(db, meeting.id, job.id)
+        raise HTTPException(
+            status_code=503, detail="Не удалось поставить запись в очередь."
+        ) from exc
+    refreshed = get_meeting(db, meeting.id)
+    if refreshed is None:
+        raise HTTPException(status_code=500, detail="Встреча не найдена после повтора.")
+    return MeetingDetailOut.model_validate(refreshed)
+
+
+@router.get("/api/media/{asset_id}")
+def media_download(
+    asset_id: str,
+    db: Session = Depends(get_db),
+    storage: LocalStorage = Depends(get_storage),
+) -> FileResponse:
+    asset = db.get(MediaAsset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Файл не найден.")
+    path = storage.path_for(asset.storage_key)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Файл отсутствует в хранилище.")
+    download_name = asset.original_name or Path(asset.storage_key).name
+    return FileResponse(path, media_type=asset.mime_type, filename=download_name)

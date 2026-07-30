@@ -1,0 +1,84 @@
+name: meetingmind
+
+x-app-environment: &app-environment
+  MM_DATABASE_URL: ${MM_DATABASE_URL:-postgresql+psycopg://meetingmind:meetingmind@postgres:5432/meetingmind}
+  MM_REDIS_URL: ${MM_REDIS_URL:-redis://redis:6379/0}
+  MM_STORAGE_ROOT: ${MM_STORAGE_ROOT:-/data}
+  MM_MAX_UPLOAD_BYTES: ${MM_MAX_UPLOAD_BYTES:-2147483648}
+  MM_FFMPEG_BIN: ${MM_FFMPEG_BIN:-ffmpeg}
+  MM_FFPROBE_BIN: ${MM_FFPROBE_BIN:-ffprobe}
+  MM_LOG_LEVEL: ${MM_LOG_LEVEL:-INFO}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: meetingmind
+      POSTGRES_USER: meetingmind
+      POSTGRES_PASSWORD: meetingmind
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meetingmind -d meetingmind"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - redis-data:/data
+
+  api:
+    build:
+      context: .
+      target: production
+    environment: *app-environment
+    command:
+      - /bin/sh
+      - -c
+      - alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "127.0.0.1:${MM_PORT:-8000}:8000"
+    volumes:
+      - meeting-data:/data
+
+  worker:
+    build:
+      context: .
+      target: production
+    environment: *app-environment
+    command: ["dramatiq", "app.jobs", "--processes", "1", "--threads", "2"]
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - meeting-data:/data
+
+  test:
+    build:
+      context: .
+      target: test
+    profiles: ["test"]
+    command: ["pytest"]
+
+volumes:
+  meeting-data:
+  postgres-data:
+  redis-data:

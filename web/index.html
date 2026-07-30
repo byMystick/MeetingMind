@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#171714" />
+    <title>MeetingMind — встречи</title>
+    <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="rail">
+        <a class="brand" href="/" aria-label="MeetingMind">
+          <span class="brand-mark" aria-hidden="true">
+            <i></i><i></i><i></i><i></i>
+          </span>
+          <span>MeetingMind</span>
+        </a>
+
+        <nav class="rail-nav" aria-label="Основная навигация">
+          <a class="rail-link is-active" href="/">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 5h14v14H5zM9 2v6M15 2v6M8 12h8M8 16h5" />
+            </svg>
+            Встречи
+          </a>
+        </nav>
+
+        <div class="privacy-note">
+          <span class="privacy-dot"></span>
+          <div>
+            <strong>Локальный режим</strong>
+            <span>Данные остаются у вас</span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="workspace">
+        <header class="workspace-head">
+          <div>
+            <p class="eyebrow">Рабочее пространство</p>
+            <h1>Встречи</h1>
+          </div>
+          <button class="primary-button" id="open-upload" type="button">
+            <span aria-hidden="true">＋</span>
+            Новая встреча
+          </button>
+        </header>
+
+        <section class="meeting-section" aria-labelledby="meeting-heading">
+          <div class="section-head">
+            <h2 id="meeting-heading">Последние записи</h2>
+            <span id="meeting-count">0 встреч</span>
+          </div>
+
+          <div class="list-head" aria-hidden="true">
+            <span>Название</span>
+            <span>Добавлена</span>
+            <span>Длительность</span>
+            <span>Состояние</span>
+          </div>
+
+          <div id="meeting-list" class="meeting-list" aria-live="polite"></div>
+
+          <div id="empty-state" class="empty-state" hidden>
+            <div class="empty-wave" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            </div>
+            <h2>Здесь появится первая встреча</h2>
+            <p>Загрузите запись — MeetingMind подготовит звук и сохранит исходник.</p>
+            <button class="text-button" data-open-upload type="button">Загрузить запись →</button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div class="scrim" id="scrim" hidden></div>
+
+    <aside class="inspector" id="inspector" aria-label="Информация о встрече" aria-hidden="true">
+      <button class="icon-button inspector-close" id="close-inspector" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+      </button>
+      <div id="inspector-content"></div>
+    </aside>
+
+    <dialog class="upload-dialog" id="upload-dialog">
+      <form id="upload-form">
+        <div class="dialog-head">
+          <div>
+            <p class="eyebrow">Новая запись</p>
+            <h2>Добавить встречу</h2>
+          </div>
+          <button class="icon-button" id="close-upload" type="button" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+          </button>
+        </div>
+
+        <label class="field">
+          <span>Название</span>
+          <input name="title" maxlength="200" placeholder="Например, синхронизация команды" required />
+        </label>
+
+        <label class="field">
+          <span>Описание <small>необязательно</small></span>
+          <textarea name="description" rows="2" placeholder="Контекст встречи"></textarea>
+        </label>
+
+        <label class="drop-zone" id="drop-zone">
+          <input
+            id="media-input"
+            name="media"
+            type="file"
+            accept=".mp3,.wav,.m4a,.ogg,.mp4,.webm,audio/*,video/mp4,video/webm"
+            required
+          />
+          <span class="drop-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 14v5h14v-5" /></svg>
+          </span>
+          <strong id="file-label">Перетащите запись сюда</strong>
+          <span>или нажмите, чтобы выбрать MP3, WAV, M4A, OGG, MP4 или WebM</span>
+        </label>
+
+        <div class="upload-error" id="upload-error" role="alert" hidden></div>
+        <div class="upload-progress" id="upload-progress" hidden>
+          <span id="upload-progress-label">Загрузка…</span>
+          <div><i id="upload-progress-bar"></i></div>
+        </div>
+
+        <div class="dialog-actions">
+          <button class="secondary-button" id="cancel-upload" type="button">Отмена</button>
+          <button class="primary-button" id="submit-upload" type="submit">Начать обработку</button>
+        </div>
+      </form>
+    </dialog>
+
+    <template id="meeting-row-template">
+      <button class="meeting-row" type="button">
+        <span class="meeting-primary">
+          <span class="file-glyph" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v5h5" /></svg>
+          </span>
+          <span>
+            <strong data-title></strong>
+            <small data-meta></small>
+          </span>
+        </span>
+        <span data-date></span>
+        <span data-duration>—</span>
+        <span><i class="status-badge" data-status></i></span>
+        <svg class="row-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+      </button>
+    </template>
+
+    <script type="module" src="/assets/app.js"></script>
+  </body>
+</html>

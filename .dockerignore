@@ -1,0 +1,15 @@
+.git
+.env
+.playwright-cli
+.venv
+__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+data
+media
+models
+recordings
+uploads
+video
+*.log
