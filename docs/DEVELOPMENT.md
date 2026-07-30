@@ -8,14 +8,19 @@
 - браузер.
 - Node.js для модульного теста логики интерфейса.
 
-Python и FFmpeg устанавливать на хост для этапа 1 не обязательно: они находятся
-в контейнере.
+Python, FFmpeg и `whisper.cpp` устанавливать на хост не обязательно: они
+находятся в контейнере.
 
 ## Запуск
 
 ```bash
 docker compose up -d --build
 ```
+
+При первом запуске отдельный служебный контейнер загружает мультиязычную модель
+Whisper `small` размером около 466 МБ, проверяет её checksum и сохраняет в
+именованном volume `whisper-models`. Записи и тексты при этом никуда не
+передаются.
 
 По умолчанию интерфейс и API доступны на `http://localhost:8000`. Чтобы выбрать
 другой порт:
@@ -51,7 +56,7 @@ node --test tests/frontend_polling.test.mjs
 Статические проверки:
 
 ```bash
-docker compose --profile test run --rm test ruff check app tests migrations
+docker compose --profile test run --rm test ruff check app tests migrations scripts
 docker compose --profile test run --rm test mypy app
 ```
 
@@ -67,9 +72,10 @@ docker compose logs -f worker
 
 ## Данные
 
-PostgreSQL, Redis и медиа используют именованные Docker volumes. Локальный
-каталог `video/` предназначен только для ручной приёмки и исключён из Git и
-Docker build context.
+PostgreSQL, Redis, медиа и модель распознавания используют именованные Docker
+volumes. Локальный каталог `video/` предназначен только для ручной приёмки и
+исключён из Git и Docker build context. Модели и `benchmark-output/` также не
+попадают в репозиторий.
 
 ## Миграции
 

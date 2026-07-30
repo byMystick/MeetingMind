@@ -6,8 +6,19 @@ from sqlalchemy.orm import sessionmaker
 
 from app.config import Settings
 from app.media import LocalStorage
-from app.models import Base, MediaAsset, Meeting, ProcessingJob
-from app.processing import run_preparation
+from app.models import Base, MediaAsset, Meeting, ProcessingJob, TranscriptSegment
+from app.processing import run_preparation, run_transcription
+from app.transcription import TranscribedSegment
+
+
+class FakeTranscriptionEngine:
+    def transcribe(self, audio_path: Path, language: str) -> list[TranscribedSegment]:
+        assert audio_path.is_file()
+        assert language == "ru"
+        return [
+            TranscribedSegment(0, 1200, "Первый сегмент.", 0.91),
+            TranscribedSegment(1200, 2500, "Второй сегмент.", 0.87),
+        ]
 
 
 def test_preparation_creates_normalized_audio_and_is_idempotent(tmp_path: Path) -> None:
@@ -131,3 +142,71 @@ def test_preparation_marks_job_failed_when_original_is_missing(tmp_path: Path) -
         assert meeting.error_code == "original_missing"
         assert job is not None
         assert job.status == "failed"
+
+
+def test_transcription_persists_validated_segments_and_preserves_original(
+    tmp_path: Path,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'transcription.db'}")
+    session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+    Base.metadata.create_all(engine)
+    storage = LocalStorage(tmp_path / "storage")
+
+    with session_factory() as db:
+        meeting = Meeting(
+            title="Расшифровка",
+            language="ru",
+            status="transcription_queued",
+            current_stage="transcribe",
+        )
+        db.add(meeting)
+        db.flush()
+        audio_key = f"meetings/{meeting.id}/normalized.wav"
+        audio_path = storage.path_for(audio_key)
+        audio_path.parent.mkdir(parents=True, exist_ok=True)
+        audio_path.write_bytes(b"RIFF\x00\x00\x00\x00WAVE")
+        db.add(
+            MediaAsset(
+                meeting_id=meeting.id,
+                kind="normalized_audio",
+                original_name="normalized.wav",
+                storage_key=audio_key,
+                mime_type="audio/wav",
+                size_bytes=audio_path.stat().st_size,
+            )
+        )
+        job = ProcessingJob(meeting_id=meeting.id, stage="transcribe", status="queued")
+        db.add(job)
+        db.commit()
+        meeting_id = meeting.id
+        job_id = job.id
+
+    assert run_transcription(
+        meeting_id,
+        job_id,
+        session_factory=session_factory,
+        storage=storage,
+        settings=Settings(_env_file=None, storage_root=storage.root),
+        engine=FakeTranscriptionEngine(),
+    )
+
+    with session_factory() as db:
+        meeting = db.get(Meeting, meeting_id)
+        job = db.get(ProcessingJob, job_id)
+        segments = list(
+            db.scalars(
+                select(TranscriptSegment)
+                .where(TranscriptSegment.meeting_id == meeting_id)
+                .order_by(TranscriptSegment.sequence)
+            )
+        )
+        assert meeting is not None
+        assert meeting.status == "transcribed"
+        assert meeting.current_stage == "transcribed"
+        assert job is not None
+        assert job.status == "succeeded"
+        assert [segment.original_text for segment in segments] == [
+            "Первый сегмент.",
+            "Второй сегмент.",
+        ]
+        assert all(segment.edited_text is None for segment in segments)

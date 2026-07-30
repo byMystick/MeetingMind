@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.config import Settings
 from app.media import LocalStorage
-from app.models import MediaAsset, Meeting, ProcessingJob, utc_now
+from app.models import MediaAsset, Meeting, ProcessingJob, TranscriptSegment, utc_now
 
 
 def create_meeting(
@@ -76,25 +76,61 @@ def get_meeting(db: Session, meeting_id: str) -> Meeting | None:
     statement = (
         select(Meeting)
         .where(Meeting.id == meeting_id)
-        .options(selectinload(Meeting.media_assets), selectinload(Meeting.jobs))
+        .options(
+            selectinload(Meeting.media_assets),
+            selectinload(Meeting.jobs),
+            selectinload(Meeting.transcript_segments),
+        )
     )
     return db.scalar(statement)
 
 
 def create_retry_job(db: Session, meeting: Meeting) -> ProcessingJob:
-    previous_attempt = max((job.attempt for job in meeting.jobs), default=0)
+    if not meeting.jobs:
+        raise ValueError("У встречи нет задания для повторного запуска.")
+    latest_job = max(meeting.jobs, key=lambda item: item.created_at)
+    return create_stage_job(db, meeting, latest_job.stage)
+
+
+def create_stage_job(
+    db: Session,
+    meeting: Meeting,
+    stage: str,
+) -> ProcessingJob:
+    previous_attempt = max(
+        (job.attempt for job in meeting.jobs if job.stage == stage),
+        default=0,
+    )
     job = ProcessingJob(
-        stage="prepare",
+        stage=stage,
         status="queued",
         attempt=previous_attempt + 1,
     )
     meeting.jobs.append(job)
-    meeting.status = "queued"
-    meeting.current_stage = "prepare"
+    meeting.status = "queued" if stage == "prepare" else "transcription_queued"
+    meeting.current_stage = stage
     meeting.error_code = None
     meeting.safe_error_message = None
     db.commit()
     return job
+
+
+def ensure_transcription_job(
+    db: Session,
+    meeting: Meeting,
+) -> tuple[ProcessingJob, bool]:
+    existing = db.scalar(
+        select(ProcessingJob)
+        .where(
+            ProcessingJob.meeting_id == meeting.id,
+            ProcessingJob.stage == "transcribe",
+            ProcessingJob.status.in_(("queued", "running", "succeeded")),
+        )
+        .order_by(ProcessingJob.created_at.desc())
+    )
+    if existing is not None:
+        return existing, existing.status == "queued"
+    return create_stage_job(db, meeting, "transcribe"), True
 
 
 def mark_enqueue_failed(db: Session, meeting_id: str, job_id: str) -> None:
@@ -111,3 +147,23 @@ def mark_enqueue_failed(db: Session, meeting_id: str, job_id: str) -> None:
     job.safe_error_message = safe_message
     job.finished_at = utc_now()
     db.commit()
+
+
+def update_transcript_segment(
+    db: Session,
+    segment_id: str,
+    text: str | None,
+) -> TranscriptSegment | None:
+    segment = db.get(TranscriptSegment, segment_id)
+    if segment is None:
+        return None
+    if text is None:
+        segment.edited_text = None
+    else:
+        cleaned = text.strip()
+        if len(cleaned) > 10_000:
+            raise ValueError("Сегмент расшифровки слишком длинный.")
+        segment.edited_text = None if cleaned == segment.original_text else cleaned
+    db.commit()
+    db.refresh(segment)
+    return segment

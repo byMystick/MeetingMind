@@ -2,7 +2,10 @@ import dramatiq
 from dramatiq.brokers.redis import RedisBroker
 
 from app.config import get_settings
-from app.processing import run_preparation
+from app.db import SessionLocal
+from app.models import Meeting
+from app.processing import run_preparation, run_transcription
+from app.services import ensure_transcription_job, mark_enqueue_failed
 
 broker = RedisBroker(url=get_settings().redis_url)  # type: ignore[no-untyped-call]
 dramatiq.set_broker(broker)
@@ -10,8 +13,35 @@ dramatiq.set_broker(broker)
 
 @dramatiq.actor(max_retries=2, min_backoff=10_000, max_backoff=60_000)
 def prepare_meeting(meeting_id: str, job_id: str) -> None:
-    run_preparation(meeting_id, job_id)
+    if not run_preparation(meeting_id, job_id):
+        return
+    with SessionLocal() as db:
+        meeting = db.get(Meeting, meeting_id)
+        if meeting is None:
+            return
+        transcription_job, should_enqueue = ensure_transcription_job(db, meeting)
+        if should_enqueue:
+            try:
+                transcribe_meeting.send(meeting_id, transcription_job.id)
+            except Exception:
+                mark_enqueue_failed(db, meeting_id, transcription_job.id)
+                raise
+
+
+@dramatiq.actor(max_retries=2, min_backoff=10_000, max_backoff=60_000)
+def transcribe_meeting(meeting_id: str, job_id: str) -> None:
+    run_transcription(meeting_id, job_id)
 
 
 def enqueue_preparation(meeting_id: str, job_id: str) -> None:
     prepare_meeting.send(meeting_id, job_id)
+
+
+def enqueue_job(stage: str, meeting_id: str, job_id: str) -> None:
+    if stage == "prepare":
+        prepare_meeting.send(meeting_id, job_id)
+        return
+    if stage == "transcribe":
+        transcribe_meeting.send(meeting_id, job_id)
+        return
+    raise ValueError(f"Unsupported processing stage: {stage}")

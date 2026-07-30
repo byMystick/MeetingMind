@@ -53,15 +53,18 @@
 
 ## TranscriptSegment
 
-- `id`, `meeting_id`, `speaker_id`
+- `id`, `meeting_id`
 - `start_ms`, `end_ms`
-- `text_original`
-- `text_edited` (необязательно)
+- `original_text`
+- `edited_text` (необязательно)
 - `confidence` (необязательно)
-- `sequence_number`
+- `sequence`
 
-Показываемый текст равен `text_edited`, если он задан, иначе `text_original`.
+Показываемый текст равен `edited_text`, если он задан, иначе `original_text`.
 Правка не уничтожает результат распознавания.
+
+`speaker_id` добавляется на этапе 3 вместе с таблицей спикеров. До этого
+сегменты уже пригодны для синхронизации текста с аудио.
 
 ## AnalysisRun
 

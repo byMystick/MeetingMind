@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class MediaAssetOut(BaseModel):
@@ -26,6 +26,24 @@ class ProcessingJobOut(BaseModel):
     safe_error_message: str | None
     started_at: datetime | None
     finished_at: datetime | None
+    created_at: datetime
+
+
+class TranscriptSegmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    sequence: int
+    start_ms: int
+    end_ms: int
+    original_text: str
+    edited_text: str | None
+    confidence: float | None
+    updated_at: datetime
+
+
+class TranscriptSegmentUpdate(BaseModel):
+    text: str | None = Field(default=None, max_length=10_000)
 
 
 class MeetingSummaryOut(BaseModel):
@@ -47,6 +65,7 @@ class MeetingSummaryOut(BaseModel):
 class MeetingDetailOut(MeetingSummaryOut):
     media_assets: list[MediaAssetOut]
     jobs: list[ProcessingJobOut]
+    transcript_segments: list[TranscriptSegmentOut]
 
 
 class HealthOut(BaseModel):

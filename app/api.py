@@ -9,23 +9,31 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.jobs import enqueue_preparation
+from app.jobs import enqueue_job
 from app.media import InvalidMediaError, LocalStorage, UploadTooLargeError, get_storage
 from app.models import MediaAsset
-from app.schemas import HealthOut, MeetingDetailOut, MeetingSummaryOut
+from app.schemas import (
+    HealthOut,
+    MeetingDetailOut,
+    MeetingSummaryOut,
+    TranscriptSegmentOut,
+    TranscriptSegmentUpdate,
+)
 from app.services import (
     create_meeting,
     create_retry_job,
+    ensure_transcription_job,
     get_meeting,
     list_meetings,
     mark_enqueue_failed,
+    update_transcript_segment,
 )
 
 router = APIRouter()
 
 
-def get_enqueue() -> Callable[[str, str], None]:
-    return enqueue_preparation
+def get_enqueue() -> Callable[[str, str, str], None]:
+    return enqueue_job
 
 
 @router.get("/health", response_model=HealthOut)
@@ -65,7 +73,7 @@ def meetings_create(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     storage: LocalStorage = Depends(get_storage),
-    enqueue: Callable[[str, str], None] = Depends(get_enqueue),
+    enqueue: Callable[[str, str, str], None] = Depends(get_enqueue),
 ) -> MeetingDetailOut:
     try:
         meeting, job = create_meeting(
@@ -84,7 +92,7 @@ def meetings_create(
         raise HTTPException(status_code=500, detail="Не удалось сохранить встречу.") from exc
 
     try:
-        enqueue(meeting.id, job.id)
+        enqueue(job.stage, meeting.id, job.id)
     except Exception as exc:
         mark_enqueue_failed(db, meeting.id, job.id)
         raise HTTPException(
@@ -109,7 +117,7 @@ def meetings_show(meeting_id: str, db: Session = Depends(get_db)) -> MeetingDeta
 def meetings_retry(
     meeting_id: str,
     db: Session = Depends(get_db),
-    enqueue: Callable[[str, str], None] = Depends(get_enqueue),
+    enqueue: Callable[[str, str, str], None] = Depends(get_enqueue),
 ) -> MeetingDetailOut:
     meeting = get_meeting(db, meeting_id)
     if meeting is None:
@@ -118,7 +126,7 @@ def meetings_retry(
         raise HTTPException(status_code=409, detail="Повтор доступен только после ошибки.")
     job = create_retry_job(db, meeting)
     try:
-        enqueue(meeting.id, job.id)
+        enqueue(job.stage, meeting.id, job.id)
     except Exception as exc:
         mark_enqueue_failed(db, meeting.id, job.id)
         raise HTTPException(
@@ -128,6 +136,54 @@ def meetings_retry(
     if refreshed is None:
         raise HTTPException(status_code=500, detail="Встреча не найдена после повтора.")
     return MeetingDetailOut.model_validate(refreshed)
+
+
+@router.post("/api/meetings/{meeting_id}/transcribe", response_model=MeetingDetailOut)
+def meetings_transcribe(
+    meeting_id: str,
+    db: Session = Depends(get_db),
+    enqueue: Callable[[str, str, str], None] = Depends(get_enqueue),
+) -> MeetingDetailOut:
+    meeting = get_meeting(db, meeting_id)
+    if meeting is None:
+        raise HTTPException(status_code=404, detail="Встреча не найдена.")
+    if meeting.status != "ready":
+        raise HTTPException(
+            status_code=409,
+            detail="Расшифровку можно запустить после подготовки аудио.",
+        )
+    job, should_enqueue = ensure_transcription_job(db, meeting)
+    if should_enqueue:
+        try:
+            enqueue(job.stage, meeting.id, job.id)
+        except Exception as exc:
+            mark_enqueue_failed(db, meeting.id, job.id)
+            raise HTTPException(
+                status_code=503,
+                detail="Не удалось поставить расшифровку в очередь.",
+            ) from exc
+    refreshed = get_meeting(db, meeting.id)
+    if refreshed is None:
+        raise HTTPException(status_code=500, detail="Встреча не найдена после запуска.")
+    return MeetingDetailOut.model_validate(refreshed)
+
+
+@router.patch(
+    "/api/transcript-segments/{segment_id}",
+    response_model=TranscriptSegmentOut,
+)
+def transcript_segment_update(
+    segment_id: str,
+    payload: TranscriptSegmentUpdate,
+    db: Session = Depends(get_db),
+) -> TranscriptSegmentOut:
+    try:
+        segment = update_transcript_segment(db, segment_id, payload.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if segment is None:
+        raise HTTPException(status_code=404, detail="Сегмент расшифровки не найден.")
+    return TranscriptSegmentOut.model_validate(segment)
 
 
 @router.get("/api/media/{asset_id}")

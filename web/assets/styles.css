@@ -448,7 +448,7 @@ h2 {
   position: fixed;
   inset: 0 0 0 auto;
   z-index: 30;
-  width: min(460px, 94vw);
+  width: min(540px, 94vw);
   padding: 34px;
   overflow-y: auto;
   border-left: 1px solid var(--line-strong);
@@ -546,6 +546,92 @@ h2 {
   width: 100%;
   margin-top: 16px;
   justify-content: center;
+}
+
+.transcript-action {
+  width: 100%;
+  margin-top: 16px;
+  justify-content: center;
+}
+
+.transcript-head,
+.segment-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.transcript-head h3 {
+  margin-bottom: 0;
+}
+
+.transcript-head span,
+.segment-meta {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.transcript-list {
+  display: grid;
+  gap: 2px;
+  margin-top: 17px;
+}
+
+.transcript-segment {
+  display: grid;
+  grid-template-columns: 45px minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.timestamp-button,
+.segment-meta button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.timestamp-button {
+  height: 28px;
+  text-align: left;
+}
+
+.transcript-segment textarea {
+  width: 100%;
+  min-height: 52px;
+  resize: vertical;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.6;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.transcript-segment textarea:hover,
+.transcript-segment textarea:focus {
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.segment-meta {
+  min-height: 16px;
+}
+
+.segment-meta button {
+  color: var(--muted);
+}
+
+.transcript-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .upload-dialog {

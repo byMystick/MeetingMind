@@ -7,9 +7,32 @@ x-app-environment: &app-environment
   MM_MAX_UPLOAD_BYTES: ${MM_MAX_UPLOAD_BYTES:-2147483648}
   MM_FFMPEG_BIN: ${MM_FFMPEG_BIN:-ffmpeg}
   MM_FFPROBE_BIN: ${MM_FFPROBE_BIN:-ffprobe}
+  MM_WHISPER_BIN: ${MM_WHISPER_BIN:-whisper-cli}
+  MM_WHISPER_MODEL_PATH: ${MM_WHISPER_MODEL_PATH:-/models/ggml-small.bin}
+  MM_WHISPER_THREADS: ${MM_WHISPER_THREADS:-4}
+  MM_TRANSCRIPTION_TIMEOUT_SECONDS: ${MM_TRANSCRIPTION_TIMEOUT_SECONDS:-14400}
   MM_LOG_LEVEL: ${MM_LOG_LEVEL:-INFO}
 
 services:
+  model:
+    image: alpine:3.22
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        expected_sha="55356645c2b361a969dfd0ef2c5a50d530afd8d5"
+        model_path="/models/ggml-small.bin"
+        if [ -f "$$model_path" ] && echo "$$expected_sha  $$model_path" | sha1sum -c -; then
+          exit 0
+        fi
+        wget -O "$$model_path.part" \
+          "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"
+        echo "$$expected_sha  $$model_path.part" | sha1sum -c -
+        mv "$$model_path.part" "$$model_path"
+    volumes:
+      - whisper-models:/models
+
   postgres:
     image: postgres:17-alpine
     environment:
@@ -68,8 +91,11 @@ services:
     depends_on:
       api:
         condition: service_healthy
+      model:
+        condition: service_completed_successfully
     volumes:
       - meeting-data:/data
+      - whisper-models:/models:ro
 
   test:
     build:
@@ -82,3 +108,4 @@ volumes:
   meeting-data:
   postgres-data:
   redis-data:
+  whisper-models:

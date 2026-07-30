@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from sqlalchemy import (
     BigInteger,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -55,6 +56,11 @@ class Meeting(Base):
     jobs: Mapped[list[ProcessingJob]] = relationship(
         back_populates="meeting", cascade="all, delete-orphan"
     )
+    transcript_segments: Mapped[list[TranscriptSegment]] = relationship(
+        back_populates="meeting",
+        cascade="all, delete-orphan",
+        order_by="TranscriptSegment.sequence",
+    )
 
 
 class MediaAsset(Base):
@@ -98,3 +104,29 @@ class ProcessingJob(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
     meeting: Mapped[Meeting] = relationship(back_populates="jobs")
+
+
+class TranscriptSegment(Base):
+    __tablename__ = "transcript_segments"
+    __table_args__ = (
+        UniqueConstraint("meeting_id", "sequence", name="uq_transcript_meeting_sequence"),
+        Index("ix_transcript_segments_meeting_id", "meeting_id"),
+        Index("ix_transcript_segments_interval", "meeting_id", "start_ms"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    meeting_id: Mapped[str] = mapped_column(
+        ForeignKey("meetings.id", ondelete="CASCADE")
+    )
+    sequence: Mapped[int] = mapped_column(Integer)
+    start_ms: Mapped[int] = mapped_column(BigInteger)
+    end_ms: Mapped[int] = mapped_column(BigInteger)
+    original_text: Mapped[str] = mapped_column(Text)
+    edited_text: Mapped[str | None] = mapped_column(Text)
+    confidence: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+    meeting: Mapped[Meeting] = relationship(back_populates="transcript_segments")

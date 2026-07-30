@@ -7,13 +7,14 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import SessionLocal
 from app.media import LocalStorage, get_storage
-from app.models import MediaAsset, Meeting, ProcessingJob, utc_now
+from app.models import MediaAsset, Meeting, ProcessingJob, TranscriptSegment, utc_now
+from app.transcription import TranscriptionEngine, TranscriptionError, WhisperCppEngine
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ def run_preparation(
     session_factory: Callable[[], Session] = SessionLocal,
     storage: LocalStorage | None = None,
     settings: Settings | None = None,
-) -> None:
+) -> bool:
     active_settings = settings or get_settings()
     active_storage = storage or get_storage()
 
@@ -72,9 +73,9 @@ def run_preparation(
                 "Preparation target is missing",
                 extra={"meeting_id": meeting_id, "job_id": job_id, "stage": "prepare"},
             )
-            return
+            return False
         if job.status == "succeeded":
-            return
+            return True
 
         original = db.scalar(
             select(MediaAsset).where(
@@ -83,7 +84,7 @@ def run_preparation(
         )
         if original is None:
             _mark_failed(db, meeting, job, "original_missing", "Исходный файл не найден.")
-            return
+            return False
 
         job.status = "running"
         job.started_at = utc_now()
@@ -167,6 +168,7 @@ def run_preparation(
                     "attempt": job.attempt,
                 },
             )
+            return True
         except (subprocess.SubprocessError, OSError, PreparationError) as exc:
             temporary_path.unlink(missing_ok=True)
             logger.exception(
@@ -186,6 +188,113 @@ def run_preparation(
                 "Не удалось подготовить аудио. Проверьте файл и повторите обработку.",
             )
             raise PreparationError("Media preparation failed") from exc
+
+
+def run_transcription(
+    meeting_id: str,
+    job_id: str,
+    *,
+    session_factory: Callable[[], Session] = SessionLocal,
+    storage: LocalStorage | None = None,
+    settings: Settings | None = None,
+    engine: TranscriptionEngine | None = None,
+) -> bool:
+    active_settings = settings or get_settings()
+    active_storage = storage or get_storage()
+    active_engine = engine or WhisperCppEngine(active_settings)
+
+    with session_factory() as db:
+        meeting = db.get(Meeting, meeting_id)
+        job = db.get(ProcessingJob, job_id)
+        if meeting is None or job is None:
+            logger.error(
+                "Transcription target is missing",
+                extra={"meeting_id": meeting_id, "job_id": job_id, "stage": "transcribe"},
+            )
+            return False
+        if job.status == "succeeded":
+            return True
+
+        normalized = db.scalar(
+            select(MediaAsset).where(
+                MediaAsset.meeting_id == meeting_id,
+                MediaAsset.kind == "normalized_audio",
+            )
+        )
+        if normalized is None:
+            _mark_failed(
+                db,
+                meeting,
+                job,
+                "normalized_audio_missing",
+                "Подготовленный аудиофайл не найден.",
+            )
+            return False
+
+        job.status = "running"
+        job.started_at = utc_now()
+        meeting.status = "transcribing"
+        meeting.current_stage = "transcribe"
+        db.commit()
+
+        try:
+            segments = active_engine.transcribe(
+                active_storage.path_for(normalized.storage_key),
+                meeting.language,
+            )
+            db.execute(
+                delete(TranscriptSegment).where(TranscriptSegment.meeting_id == meeting_id)
+            )
+            db.add_all(
+                [
+                    TranscriptSegment(
+                        meeting_id=meeting_id,
+                        sequence=sequence,
+                        start_ms=segment.start_ms,
+                        end_ms=segment.end_ms,
+                        original_text=segment.text,
+                        confidence=segment.confidence,
+                    )
+                    for sequence, segment in enumerate(segments)
+                ]
+            )
+            meeting.status = "transcribed"
+            meeting.current_stage = "transcribed"
+            meeting.error_code = None
+            meeting.safe_error_message = None
+            job.status = "succeeded"
+            job.finished_at = utc_now()
+            job.error_code = None
+            job.safe_error_message = None
+            db.commit()
+            logger.info(
+                "Transcription completed",
+                extra={
+                    "meeting_id": meeting_id,
+                    "job_id": job_id,
+                    "stage": "transcribe",
+                    "attempt": job.attempt,
+                },
+            )
+            return True
+        except (OSError, TranscriptionError) as exc:
+            logger.exception(
+                "Transcription failed",
+                extra={
+                    "meeting_id": meeting_id,
+                    "job_id": job_id,
+                    "stage": "transcribe",
+                    "attempt": job.attempt,
+                },
+            )
+            _mark_failed(
+                db,
+                meeting,
+                job,
+                "transcription_failed",
+                "Не удалось расшифровать аудио. Проверьте модель и повторите обработку.",
+            )
+            raise TranscriptionError("Meeting transcription failed") from exc
 
 
 def _mark_failed(

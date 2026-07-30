@@ -12,4 +12,5 @@ models
 recordings
 uploads
 video
+benchmark-output
 *.log

@@ -29,6 +29,9 @@ const statusLabels = {
   queued: ["В очереди", "working"],
   preparing: ["Подготовка", "working"],
   ready: ["Аудио готово", "ready"],
+  transcription_queued: ["Текст в очереди", "working"],
+  transcribing: ["Расшифровка", "working"],
+  transcribed: ["Текст готов", "ready"],
   failed: ["Ошибка", "failed"],
 };
 
@@ -36,6 +39,8 @@ const stageLabels = {
   upload: "Загрузка",
   prepare: "Подготовка аудио",
   prepared: "Аудио подготовлено",
+  transcribe: "Распознавание речи",
+  transcribed: "Расшифровка готова",
 };
 
 function escapeHtml(value) {
@@ -149,7 +154,10 @@ function renderInspector(meeting) {
   const [label, tone] = statusLabels[meeting.status] || [meeting.status, "working"];
   const original = meeting.media_assets.find((asset) => asset.kind === "original");
   const normalized = meeting.media_assets.find((asset) => asset.kind === "normalized_audio");
-  const latestJob = [...meeting.jobs].sort((a, b) => b.attempt - a.attempt)[0];
+  const latestJob = [...meeting.jobs].sort(
+    (a, b) => new Date(b.created_at) - new Date(a.created_at),
+  )[0];
+  const transcript = meeting.transcript_segments || [];
 
   inspectorContent.innerHTML = `
     <header class="inspector-title">
@@ -183,10 +191,34 @@ function renderInspector(meeting) {
       </dl>
       ${
         normalized
-          ? `<audio class="audio-player" controls preload="metadata" src="/api/media/${normalized.id}"></audio>`
+          ? `<audio id="meeting-audio" class="audio-player" controls preload="metadata" src="/api/media/${normalized.id}"></audio>`
+          : ""
+      }
+      ${
+        meeting.status === "ready"
+          ? `<button class="primary-button transcript-action" data-transcribe="${meeting.id}" type="button">
+               Расшифровать локально
+             </button>`
           : ""
       }
     </section>
+    ${
+      meeting.status === "transcribed"
+        ? `<section class="inspector-block transcript-block">
+             <div class="transcript-head">
+               <h3>Расшифровка</h3>
+               <span>${transcript.length} сегм.</span>
+             </div>
+             ${
+               transcript.length
+                 ? `<div class="transcript-list">
+                      ${transcript.map(renderTranscriptSegment).join("")}
+                    </div>`
+                 : `<p class="transcript-empty">Речь в записи не обнаружена.</p>`
+             }
+           </section>`
+        : ""
+    }
     ${
       meeting.safe_error_message
         ? `<section class="inspector-block">
@@ -199,6 +231,99 @@ function renderInspector(meeting) {
   `;
 
   inspectorContent.querySelector("[data-retry]")?.addEventListener("click", retryMeeting);
+  inspectorContent
+    .querySelector("[data-transcribe]")
+    ?.addEventListener("click", transcribeMeeting);
+  inspectorContent.querySelectorAll("[data-seek]").forEach((button) => {
+    button.addEventListener("click", seekTranscript);
+  });
+  inspectorContent.querySelectorAll("[data-segment]").forEach((textarea) => {
+    textarea.addEventListener("change", saveTranscriptSegment);
+  });
+  inspectorContent.querySelectorAll("[data-reset-segment]").forEach((button) => {
+    button.addEventListener("click", resetTranscriptSegment);
+  });
+}
+
+function renderTranscriptSegment(segment) {
+  const text = segment.edited_text ?? segment.original_text;
+  return `
+    <article class="transcript-segment">
+      <button class="timestamp-button" type="button" data-seek="${segment.start_ms}">
+        ${formatDuration(segment.start_ms)}
+      </button>
+      <div>
+        <textarea rows="1" data-segment="${segment.id}" data-original="${escapeHtml(segment.original_text)}">${escapeHtml(text)}</textarea>
+        <div class="segment-meta">
+          <span data-save-state>${segment.edited_text === null ? "Оригинал" : "Изменено"}</span>
+          <button type="button" data-reset-segment="${segment.id}" ${segment.edited_text === null ? "hidden" : ""}>
+            Вернуть оригинал
+          </button>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+async function transcribeMeeting(event) {
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.textContent = "Ставим в очередь…";
+  try {
+    const meeting = await api(`/api/meetings/${button.dataset.transcribe}/transcribe`, {
+      method: "POST",
+    });
+    renderInspector(meeting);
+    await loadMeetings({ silent: true });
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = error.message;
+  }
+}
+
+function seekTranscript(event) {
+  const audio = inspectorContent.querySelector("#meeting-audio");
+  if (!audio) return;
+  audio.currentTime = Number(event.currentTarget.dataset.seek) / 1000;
+  audio.play().catch(() => {});
+}
+
+async function saveTranscriptSegment(event) {
+  const textarea = event.currentTarget;
+  const stateLabel = textarea.parentElement.querySelector("[data-save-state]");
+  const resetButton = textarea.parentElement.querySelector("[data-reset-segment]");
+  stateLabel.textContent = "Сохранение…";
+  try {
+    const segment = await api(`/api/transcript-segments/${textarea.dataset.segment}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: textarea.value }),
+    });
+    stateLabel.textContent = segment.edited_text === null ? "Оригинал" : "Сохранено";
+    resetButton.hidden = segment.edited_text === null;
+  } catch (error) {
+    stateLabel.textContent = error.message;
+  }
+}
+
+async function resetTranscriptSegment(event) {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const segment = await api(`/api/transcript-segments/${button.dataset.resetSegment}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: null }),
+    });
+    const textarea = button.closest(".transcript-segment").querySelector("[data-segment]");
+    textarea.value = segment.original_text;
+    button.hidden = true;
+    button.disabled = false;
+    textarea.parentElement.querySelector("[data-save-state]").textContent = "Оригинал";
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = error.message;
+  }
 }
 
 async function retryMeeting(event) {
