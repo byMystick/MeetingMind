@@ -32,6 +32,9 @@ const statusLabels = {
   transcription_queued: ["Текст в очереди", "working"],
   transcribing: ["Расшифровка", "working"],
   transcribed: ["Текст готов", "ready"],
+  diarization_queued: ["Участники в очереди", "working"],
+  diarizing: ["Разделение участников", "working"],
+  diarized: ["Участники готовы", "ready"],
   failed: ["Ошибка", "failed"],
 };
 
@@ -41,6 +44,8 @@ const stageLabels = {
   prepared: "Аудио подготовлено",
   transcribe: "Распознавание речи",
   transcribed: "Расшифровка готова",
+  diarize: "Разделение участников",
+  diarized: "Участники определены",
 };
 
 function escapeHtml(value) {
@@ -158,6 +163,7 @@ function renderInspector(meeting) {
     (a, b) => new Date(b.created_at) - new Date(a.created_at),
   )[0];
   const transcript = meeting.transcript_segments || [];
+  const speakers = meeting.speakers || [];
 
   inspectorContent.innerHTML = `
     <header class="inspector-title">
@@ -203,7 +209,30 @@ function renderInspector(meeting) {
       }
     </section>
     ${
-      meeting.status === "transcribed"
+      meeting.status === "transcribed" || meeting.status === "diarized"
+        ? `<section class="inspector-block">
+             <label class="speaker-count-field">
+               <span>Сколько участников слышно</span>
+               <input data-speaker-count type="number" min="1" max="20" value="${meeting.speaker_count || 4}" />
+             </label>
+             <button class="primary-button diarize-action" data-diarize="${meeting.id}" type="button">
+               ${meeting.status === "diarized" ? "Повторить разделение" : "Разделить участников локально"}
+             </button>
+           </section>`
+        : ""
+    }
+    ${
+      speakers.length
+        ? `<section class="inspector-block speaker-block">
+             <div class="transcript-head"><h3>Участники</h3><span>${speakers.length}</span></div>
+             <div class="speaker-list">
+               ${speakers.map(renderSpeaker).join("")}
+             </div>
+           </section>`
+        : ""
+    }
+    ${
+      ["transcribed", "diarization_queued", "diarizing", "diarized"].includes(meeting.status)
         ? `<section class="inspector-block transcript-block">
              <div class="transcript-head">
                <h3>Расшифровка</h3>
@@ -212,7 +241,7 @@ function renderInspector(meeting) {
              ${
                transcript.length
                  ? `<div class="transcript-list">
-                      ${transcript.map(renderTranscriptSegment).join("")}
+                      ${transcript.map((segment, index) => renderTranscriptSegment(segment, index, transcript, speakers)).join("")}
                     </div>`
                  : `<p class="transcript-empty">Речь в записи не обнаружена.</p>`
              }
@@ -234,6 +263,10 @@ function renderInspector(meeting) {
   inspectorContent
     .querySelector("[data-transcribe]")
     ?.addEventListener("click", transcribeMeeting);
+  inspectorContent.querySelector("[data-diarize]")?.addEventListener("click", diarizeMeeting);
+  inspectorContent.querySelectorAll("[data-speaker]").forEach((input) => {
+    input.addEventListener("change", saveSpeakerName);
+  });
   inspectorContent.querySelectorAll("[data-seek]").forEach((button) => {
     button.addEventListener("click", seekTranscript);
   });
@@ -245,14 +278,27 @@ function renderInspector(meeting) {
   });
 }
 
-function renderTranscriptSegment(segment) {
+function renderSpeaker(speaker) {
+  return `<label class="speaker-row">
+    <span>${escapeHtml(speaker.label.replace("SPEAKER_", "Участник "))}</span>
+    <input data-speaker="${speaker.id}" maxlength="100" value="${escapeHtml(speaker.display_name || "")}" placeholder="Имя" />
+  </label>`;
+}
+
+function renderTranscriptSegment(segment, index, transcript, speakers) {
   const text = segment.edited_text ?? segment.original_text;
+  const speaker = speakers.find((item) => item.id === segment.speaker_id);
+  const previous = transcript[index - 1];
+  const joinsPrevious = Boolean(
+    speaker && previous?.speaker_id === segment.speaker_id && segment.start_ms - previous.end_ms <= 1500,
+  );
   return `
-    <article class="transcript-segment">
+    <article class="transcript-segment ${joinsPrevious ? "joins-previous" : ""}">
       <button class="timestamp-button" type="button" data-seek="${segment.start_ms}">
         ${formatDuration(segment.start_ms)}
       </button>
       <div>
+        ${speaker && !joinsPrevious ? `<strong class="segment-speaker">${escapeHtml(speaker.display_name || speaker.label.replace("SPEAKER_", "Участник "))}</strong>` : ""}
         <textarea rows="1" data-segment="${segment.id}" data-original="${escapeHtml(segment.original_text)}">${escapeHtml(text)}</textarea>
         <div class="segment-meta">
           <span data-save-state>${segment.edited_text === null ? "Оригинал" : "Изменено"}</span>
@@ -263,6 +309,43 @@ function renderTranscriptSegment(segment) {
       </div>
     </article>
   `;
+}
+
+async function diarizeMeeting(event) {
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.textContent = "Ставим в очередь…";
+  try {
+    const meeting = await api(`/api/meetings/${button.dataset.diarize}/diarize`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        speaker_count: Number(button.parentElement.querySelector("[data-speaker-count]").value),
+      }),
+    });
+    renderInspector(meeting);
+    await loadMeetings({ silent: true });
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = error.message;
+  }
+}
+
+async function saveSpeakerName(event) {
+  const input = event.currentTarget;
+  input.disabled = true;
+  try {
+    await api(`/api/speakers/${input.dataset.speaker}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ display_name: input.value }),
+    });
+    input.disabled = false;
+    await openMeeting(state.selectedId, { keepOpen: true });
+  } catch (error) {
+    input.disabled = false;
+    input.value = error.message;
+  }
 }
 
 async function transcribeMeeting(event) {

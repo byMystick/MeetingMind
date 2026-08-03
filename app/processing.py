@@ -12,8 +12,14 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import SessionLocal
+from app.diarization import (
+    DiarizationEngine,
+    DiarizationError,
+    SherpaOnnxEngine,
+    assign_speakers_by_overlap,
+)
 from app.media import LocalStorage, get_storage
-from app.models import MediaAsset, Meeting, ProcessingJob, TranscriptSegment, utc_now
+from app.models import MediaAsset, Meeting, ProcessingJob, Speaker, TranscriptSegment, utc_now
 from app.transcription import TranscriptionEngine, TranscriptionError, WhisperCppEngine
 
 logger = logging.getLogger(__name__)
@@ -295,6 +301,145 @@ def run_transcription(
                 "Не удалось расшифровать аудио. Проверьте модель и повторите обработку.",
             )
             raise TranscriptionError("Meeting transcription failed") from exc
+
+
+def run_diarization(
+    meeting_id: str,
+    job_id: str,
+    *,
+    session_factory: Callable[[], Session] = SessionLocal,
+    storage: LocalStorage | None = None,
+    settings: Settings | None = None,
+    engine: DiarizationEngine | None = None,
+) -> bool:
+    active_settings = settings or get_settings()
+    active_storage = storage or get_storage()
+    with session_factory() as db:
+        meeting = db.get(Meeting, meeting_id)
+        job = db.get(ProcessingJob, job_id)
+        if meeting is None or job is None:
+            logger.error(
+                "Diarization target is missing",
+                extra={"meeting_id": meeting_id, "job_id": job_id, "stage": "diarize"},
+            )
+            return False
+        if job.status == "succeeded":
+            return True
+
+        normalized = db.scalar(
+            select(MediaAsset).where(
+                MediaAsset.meeting_id == meeting_id,
+                MediaAsset.kind == "normalized_audio",
+            )
+        )
+        segments = list(
+            db.scalars(
+                select(TranscriptSegment)
+                .where(TranscriptSegment.meeting_id == meeting_id)
+                .order_by(TranscriptSegment.sequence)
+            )
+        )
+        if normalized is None or not segments:
+            _mark_failed(
+                db,
+                meeting,
+                job,
+                "diarization_input_missing",
+                "Для разделения участников нужны аудио и расшифровка.",
+            )
+            return False
+
+        job.status = "running"
+        job.started_at = utc_now()
+        meeting.status = "diarizing"
+        meeting.current_stage = "diarize"
+        db.commit()
+
+        try:
+            active_engine = engine or SherpaOnnxEngine(
+                active_settings.model_copy(
+                    update={
+                        "diarization_num_speakers": meeting.speaker_count or -1
+                    }
+                )
+            )
+            turns = active_engine.diarize(
+                active_storage.path_for(normalized.storage_key)
+            )
+            if not turns:
+                raise DiarizationError("No speaker turns were found")
+            labels = sorted({turn.speaker_label for turn in turns})
+            existing_speakers = {
+                speaker.label: speaker
+                for speaker in db.scalars(
+                    select(Speaker).where(Speaker.meeting_id == meeting_id)
+                )
+            }
+            speakers_by_label: dict[str, Speaker] = {}
+            for order, label in enumerate(labels):
+                speaker = existing_speakers.get(label)
+                if speaker is None:
+                    speaker = Speaker(
+                        meeting_id=meeting_id,
+                        label=label,
+                        sort_order=order,
+                    )
+                    db.add(speaker)
+                else:
+                    speaker.sort_order = order
+                speakers_by_label[label] = speaker
+            db.flush()
+
+            assignments = assign_speakers_by_overlap(
+                [(segment.start_ms, segment.end_ms) for segment in segments], turns
+            )
+            for segment, assigned_label in zip(segments, assignments, strict=True):
+                segment.speaker_id = (
+                    speakers_by_label[assigned_label].id
+                    if assigned_label is not None
+                    else None
+                )
+            for old_label, old_speaker in existing_speakers.items():
+                if old_label not in speakers_by_label and old_speaker.display_name is None:
+                    db.delete(old_speaker)
+
+            meeting.status = "diarized"
+            meeting.current_stage = "diarized"
+            meeting.error_code = None
+            meeting.safe_error_message = None
+            job.status = "succeeded"
+            job.finished_at = utc_now()
+            job.error_code = None
+            job.safe_error_message = None
+            db.commit()
+            logger.info(
+                "Diarization completed",
+                extra={
+                    "meeting_id": meeting_id,
+                    "job_id": job_id,
+                    "stage": "diarize",
+                    "attempt": job.attempt,
+                },
+            )
+            return True
+        except (OSError, DiarizationError) as exc:
+            logger.exception(
+                "Diarization failed",
+                extra={
+                    "meeting_id": meeting_id,
+                    "job_id": job_id,
+                    "stage": "diarize",
+                    "attempt": job.attempt,
+                },
+            )
+            _mark_failed(
+                db,
+                meeting,
+                job,
+                "diarization_failed",
+                "Не удалось разделить участников. Проверьте модели и повторите обработку.",
+            )
+            raise DiarizationError("Meeting diarization failed") from exc
 
 
 def _mark_failed(

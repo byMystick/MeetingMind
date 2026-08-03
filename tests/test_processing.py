@@ -5,9 +5,10 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.config import Settings
+from app.diarization import DiarizedTurn
 from app.media import LocalStorage
-from app.models import Base, MediaAsset, Meeting, ProcessingJob, TranscriptSegment
-from app.processing import run_preparation, run_transcription
+from app.models import Base, MediaAsset, Meeting, ProcessingJob, Speaker, TranscriptSegment
+from app.processing import run_diarization, run_preparation, run_transcription
 from app.transcription import TranscribedSegment
 
 
@@ -18,6 +19,15 @@ class FakeTranscriptionEngine:
         return [
             TranscribedSegment(0, 1200, "Первый сегмент.", 0.91),
             TranscribedSegment(1200, 2500, "Второй сегмент.", 0.87),
+        ]
+
+
+class FakeDiarizationEngine:
+    def diarize(self, audio_path: Path) -> list[DiarizedTurn]:
+        assert audio_path.is_file()
+        return [
+            DiarizedTurn(0, 1400, "SPEAKER_00"),
+            DiarizedTurn(1400, 3000, "SPEAKER_01"),
         ]
 
 
@@ -210,3 +220,119 @@ def test_transcription_persists_validated_segments_and_preserves_original(
             "Второй сегмент.",
         ]
         assert all(segment.edited_text is None for segment in segments)
+
+
+def test_diarization_assigns_speakers_and_preserves_user_names_on_rerun(
+    tmp_path: Path,
+) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'diarization.db'}")
+    session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+    Base.metadata.create_all(engine)
+    storage = LocalStorage(tmp_path / "storage")
+
+    with session_factory() as db:
+        meeting = Meeting(
+            title="Участники",
+            status="diarization_queued",
+            current_stage="diarize",
+        )
+        db.add(meeting)
+        db.flush()
+        audio_key = f"meetings/{meeting.id}/normalized.wav"
+        audio_path = storage.path_for(audio_key)
+        audio_path.parent.mkdir(parents=True, exist_ok=True)
+        audio_path.write_bytes(b"RIFF\x00\x00\x00\x00WAVE")
+        db.add_all(
+            [
+                MediaAsset(
+                    meeting_id=meeting.id,
+                    kind="normalized_audio",
+                    original_name="normalized.wav",
+                    storage_key=audio_key,
+                    mime_type="audio/wav",
+                    size_bytes=audio_path.stat().st_size,
+                ),
+                TranscriptSegment(
+                    meeting_id=meeting.id,
+                    sequence=0,
+                    start_ms=0,
+                    end_ms=1000,
+                    original_text="Первый.",
+                ),
+                TranscriptSegment(
+                    meeting_id=meeting.id,
+                    sequence=1,
+                    start_ms=1500,
+                    end_ms=2500,
+                    original_text="Второй.",
+                ),
+            ]
+        )
+        job = ProcessingJob(meeting_id=meeting.id, stage="diarize", status="queued")
+        db.add(job)
+        db.commit()
+        meeting_id = meeting.id
+        job_id = job.id
+
+    assert run_diarization(
+        meeting_id,
+        job_id,
+        session_factory=session_factory,
+        storage=storage,
+        settings=Settings(_env_file=None, storage_root=storage.root),
+        engine=FakeDiarizationEngine(),
+    )
+
+    with session_factory() as db:
+        speakers = list(
+            db.scalars(
+                select(Speaker)
+                .where(Speaker.meeting_id == meeting_id)
+                .order_by(Speaker.sort_order)
+            )
+        )
+        assert len(speakers) == 2
+        assert [speaker.label for speaker in speakers] == ["SPEAKER_00", "SPEAKER_01"]
+        speakers[0].display_name = "Алексей"
+        rerun = ProcessingJob(meeting_id=meeting_id, stage="diarize", status="queued", attempt=2)
+        db.add(rerun)
+        db.commit()
+        rerun_id = rerun.id
+
+    assert run_diarization(
+        meeting_id,
+        rerun_id,
+        session_factory=session_factory,
+        storage=storage,
+        settings=Settings(_env_file=None, storage_root=storage.root),
+        engine=FakeDiarizationEngine(),
+    )
+
+    with session_factory() as db:
+        meeting = db.get(Meeting, meeting_id)
+        named = db.scalar(
+            select(Speaker).where(
+                Speaker.meeting_id == meeting_id,
+                Speaker.label == "SPEAKER_00",
+            )
+        )
+        segments = list(
+            db.scalars(
+                select(TranscriptSegment)
+                .where(TranscriptSegment.meeting_id == meeting_id)
+                .order_by(TranscriptSegment.sequence)
+            )
+        )
+        assert meeting is not None
+        assert meeting.status == "diarized"
+        assert named is not None and named.display_name == "Алексей"
+        assert [segment.speaker_id for segment in segments] == [
+            named.id,
+            next(
+                speaker.id
+                for speaker in db.scalars(
+                    select(Speaker).where(Speaker.meeting_id == meeting_id)
+                )
+                if speaker.label == "SPEAKER_01"
+            ),
+        ]

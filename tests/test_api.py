@@ -16,6 +16,7 @@ from app.models import (
     MediaAsset,
     Meeting,
     ProcessingJob,
+    Speaker,
     TranscriptSegment,
     utc_now,
 )
@@ -164,5 +165,34 @@ def test_upload_creates_meeting_and_enqueues_job(tmp_path: Path) -> None:
         )
         assert restored.status_code == 200
         assert restored.json()["edited_text"] is None
+
+        with session_factory() as db:
+            meeting = db.get(Meeting, body["id"])
+            assert meeting is not None
+            meeting.status = "transcribed"
+            speaker = Speaker(
+                meeting_id=meeting.id,
+                label="SPEAKER_00",
+                sort_order=0,
+            )
+            db.add(speaker)
+            db.commit()
+            speaker_id = speaker.id
+
+        diarize = client.post(
+            f"/api/meetings/{body['id']}/diarize",
+            json={"speaker_count": 2},
+        )
+        assert diarize.status_code == 200
+        assert diarize.json()["status"] == "diarization_queued"
+        assert diarize.json()["speaker_count"] == 2
+        assert queued[-1][0] == "diarize"
+
+        renamed = client.patch(
+            f"/api/speakers/{speaker_id}",
+            json={"display_name": "Алексей"},
+        )
+        assert renamed.status_code == 200
+        assert renamed.json()["display_name"] == "Алексей"
     finally:
         app.dependency_overrides.clear()

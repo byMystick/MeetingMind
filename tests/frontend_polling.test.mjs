@@ -11,6 +11,8 @@ test("keeps refreshing while processing is active", () => {
   assert.equal(shouldRefreshSelected("queued", "preparing"), true);
   assert.equal(shouldRefreshSelected("transcription_queued", "transcribing"), true);
   assert.equal(shouldRefreshSelected("transcribing", "transcribed"), true);
+  assert.equal(shouldRefreshSelected("diarization_queued", "diarizing"), true);
+  assert.equal(shouldRefreshSelected("diarizing", "diarized"), true);
 });
 
 test("does not recreate a settled inspector on every poll", () => {
@@ -18,4 +20,5 @@ test("does not recreate a settled inspector on every poll", () => {
   assert.equal(shouldRefreshSelected(undefined, "ready"), false);
   assert.equal(shouldRefreshSelected("preparing", "preparing"), false);
   assert.equal(shouldRefreshSelected("transcribing", "transcribing"), false);
+  assert.equal(shouldRefreshSelected("diarizing", "diarizing"), false);
 });

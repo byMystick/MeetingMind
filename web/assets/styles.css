@@ -554,6 +554,72 @@ h2 {
   justify-content: center;
 }
 
+.diarize-action {
+  width: 100%;
+  margin-top: 12px;
+  justify-content: center;
+}
+
+.speaker-count-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.speaker-count-field input {
+  width: 64px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  padding: 9px 10px;
+}
+
+.speaker-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.speaker-row {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.speaker-row input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  padding: 9px 10px;
+  outline: none;
+}
+
+.speaker-row input:focus {
+  border-color: rgba(231, 165, 54, 0.55);
+}
+
+.segment-speaker {
+  display: block;
+  margin: 1px 0 5px;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.transcript-segment.joins-previous {
+  margin-top: -8px;
+}
+
 .transcript-head,
 .segment-meta {
   display: flex;

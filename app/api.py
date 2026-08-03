@@ -13,20 +13,25 @@ from app.jobs import enqueue_job
 from app.media import InvalidMediaError, LocalStorage, UploadTooLargeError, get_storage
 from app.models import MediaAsset
 from app.schemas import (
+    DiarizationRequest,
     HealthOut,
     MeetingDetailOut,
     MeetingSummaryOut,
+    SpeakerOut,
+    SpeakerUpdate,
     TranscriptSegmentOut,
     TranscriptSegmentUpdate,
 )
 from app.services import (
     create_meeting,
     create_retry_job,
+    ensure_diarization_job,
     ensure_transcription_job,
     get_meeting,
     list_meetings,
     make_stale_job_retryable,
     mark_enqueue_failed,
+    update_speaker_name,
     update_transcript_segment,
 )
 
@@ -174,6 +179,39 @@ def meetings_transcribe(
     return MeetingDetailOut.model_validate(refreshed)
 
 
+@router.post("/api/meetings/{meeting_id}/diarize", response_model=MeetingDetailOut)
+def meetings_diarize(
+    meeting_id: str,
+    payload: DiarizationRequest,
+    db: Session = Depends(get_db),
+    enqueue: Callable[[str, str, str], None] = Depends(get_enqueue),
+) -> MeetingDetailOut:
+    meeting = get_meeting(db, meeting_id)
+    if meeting is None:
+        raise HTTPException(status_code=404, detail="Встреча не найдена.")
+    if meeting.status not in ("transcribed", "diarized"):
+        raise HTTPException(
+            status_code=409,
+            detail="Разделение участников доступно после расшифровки.",
+        )
+    meeting.speaker_count = payload.speaker_count
+    db.commit()
+    job, should_enqueue = ensure_diarization_job(db, meeting)
+    if should_enqueue:
+        try:
+            enqueue(job.stage, meeting.id, job.id)
+        except Exception as exc:
+            mark_enqueue_failed(db, meeting.id, job.id)
+            raise HTTPException(
+                status_code=503,
+                detail="Не удалось поставить диаризацию в очередь.",
+            ) from exc
+    refreshed = get_meeting(db, meeting.id)
+    if refreshed is None:
+        raise HTTPException(status_code=500, detail="Встреча не найдена после запуска.")
+    return MeetingDetailOut.model_validate(refreshed)
+
+
 @router.patch(
     "/api/transcript-segments/{segment_id}",
     response_model=TranscriptSegmentOut,
@@ -190,6 +228,21 @@ def transcript_segment_update(
     if segment is None:
         raise HTTPException(status_code=404, detail="Сегмент расшифровки не найден.")
     return TranscriptSegmentOut.model_validate(segment)
+
+
+@router.patch("/api/speakers/{speaker_id}", response_model=SpeakerOut)
+def speaker_update(
+    speaker_id: str,
+    payload: SpeakerUpdate,
+    db: Session = Depends(get_db),
+) -> SpeakerOut:
+    try:
+        speaker = update_speaker_name(db, speaker_id, payload.display_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if speaker is None:
+        raise HTTPException(status_code=404, detail="Участник не найден.")
+    return SpeakerOut.model_validate(speaker)
 
 
 @router.get("/api/media/{asset_id}")

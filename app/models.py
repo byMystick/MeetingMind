@@ -43,6 +43,7 @@ class Meeting(Base):
     status: Mapped[str] = mapped_column(String(24), default="uploaded")
     current_stage: Mapped[str] = mapped_column(String(24), default="upload")
     duration_ms: Mapped[int | None] = mapped_column(BigInteger)
+    speaker_count: Mapped[int | None] = mapped_column(Integer)
     error_code: Mapped[str | None] = mapped_column(String(64))
     safe_error_message: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
@@ -60,6 +61,11 @@ class Meeting(Base):
         back_populates="meeting",
         cascade="all, delete-orphan",
         order_by="TranscriptSegment.sequence",
+    )
+    speakers: Mapped[list[Speaker]] = relationship(
+        back_populates="meeting",
+        cascade="all, delete-orphan",
+        order_by="Speaker.sort_order",
     )
 
 
@@ -118,6 +124,9 @@ class TranscriptSegment(Base):
     meeting_id: Mapped[str] = mapped_column(
         ForeignKey("meetings.id", ondelete="CASCADE")
     )
+    speaker_id: Mapped[str | None] = mapped_column(
+        ForeignKey("speakers.id", ondelete="SET NULL")
+    )
     sequence: Mapped[int] = mapped_column(Integer)
     start_ms: Mapped[int] = mapped_column(BigInteger)
     end_ms: Mapped[int] = mapped_column(BigInteger)
@@ -130,3 +139,29 @@ class TranscriptSegment(Base):
     )
 
     meeting: Mapped[Meeting] = relationship(back_populates="transcript_segments")
+    speaker: Mapped[Speaker | None] = relationship(back_populates="transcript_segments")
+
+
+class Speaker(Base):
+    __tablename__ = "speakers"
+    __table_args__ = (
+        UniqueConstraint("meeting_id", "label", name="uq_speakers_meeting_label"),
+        Index("ix_speakers_meeting_id", "meeting_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    meeting_id: Mapped[str] = mapped_column(
+        ForeignKey("meetings.id", ondelete="CASCADE")
+    )
+    label: Mapped[str] = mapped_column(String(32))
+    display_name: Mapped[str | None] = mapped_column(String(100))
+    sort_order: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+    meeting: Mapped[Meeting] = relationship(back_populates="speakers")
+    transcript_segments: Mapped[list[TranscriptSegment]] = relationship(
+        back_populates="speaker"
+    )

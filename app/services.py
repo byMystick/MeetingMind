@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.config import Settings
 from app.media import LocalStorage
-from app.models import MediaAsset, Meeting, ProcessingJob, TranscriptSegment, utc_now
+from app.models import MediaAsset, Meeting, ProcessingJob, Speaker, TranscriptSegment, utc_now
 
 
 def create_meeting(
@@ -80,7 +80,10 @@ def get_meeting(db: Session, meeting_id: str) -> Meeting | None:
         .options(
             selectinload(Meeting.media_assets),
             selectinload(Meeting.jobs),
-            selectinload(Meeting.transcript_segments),
+            selectinload(Meeting.transcript_segments).selectinload(
+                TranscriptSegment.speaker
+            ),
+            selectinload(Meeting.speakers),
         )
     )
     return db.scalar(statement)
@@ -140,7 +143,11 @@ def create_stage_job(
         attempt=previous_attempt + 1,
     )
     meeting.jobs.append(job)
-    meeting.status = "queued" if stage == "prepare" else "transcription_queued"
+    meeting.status = {
+        "prepare": "queued",
+        "transcribe": "transcription_queued",
+        "diarize": "diarization_queued",
+    }[stage]
     meeting.current_stage = stage
     meeting.error_code = None
     meeting.safe_error_message = None
@@ -164,6 +171,24 @@ def ensure_transcription_job(
     if existing is not None:
         return existing, existing.status == "queued"
     return create_stage_job(db, meeting, "transcribe"), True
+
+
+def ensure_diarization_job(
+    db: Session,
+    meeting: Meeting,
+) -> tuple[ProcessingJob, bool]:
+    existing = db.scalar(
+        select(ProcessingJob)
+        .where(
+            ProcessingJob.meeting_id == meeting.id,
+            ProcessingJob.stage == "diarize",
+            ProcessingJob.status.in_(("queued", "running")),
+        )
+        .order_by(ProcessingJob.created_at.desc())
+    )
+    if existing is not None:
+        return existing, existing.status == "queued"
+    return create_stage_job(db, meeting, "diarize"), True
 
 
 def mark_enqueue_failed(db: Session, meeting_id: str, job_id: str) -> None:
@@ -200,3 +225,20 @@ def update_transcript_segment(
     db.commit()
     db.refresh(segment)
     return segment
+
+
+def update_speaker_name(
+    db: Session,
+    speaker_id: str,
+    display_name: str | None,
+) -> Speaker | None:
+    speaker = db.get(Speaker, speaker_id)
+    if speaker is None:
+        return None
+    cleaned = display_name.strip() if display_name else ""
+    if len(cleaned) > 100:
+        raise ValueError("Имя участника не должно превышать 100 символов.")
+    speaker.display_name = cleaned or None
+    db.commit()
+    db.refresh(speaker)
+    return speaker

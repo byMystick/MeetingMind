@@ -18,6 +18,16 @@ class Settings(BaseSettings):
     whisper_model_path: Path = Path("/models/ggml-small.bin")
     whisper_threads: int = Field(default=4, gt=0)
     transcription_timeout_seconds: int = Field(default=4 * 60 * 60, gt=0)
+    diarization_segmentation_model_path: Path = Path(
+        "/diarization-models/segmentation/model.onnx"
+    )
+    diarization_embedding_model_path: Path = Path(
+        "/diarization-models/embedding/model.onnx"
+    )
+    diarization_threads: int = Field(default=4, gt=0)
+    diarization_num_speakers: int = Field(default=-1, ge=-1)
+    diarization_cluster_threshold: float = Field(default=0.9, gt=0, le=1)
+    diarization_timeout_seconds: int = Field(default=2 * 60 * 60, gt=0)
     log_level: str = "INFO"
 
 

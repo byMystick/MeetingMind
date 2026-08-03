@@ -11,6 +11,12 @@ x-app-environment: &app-environment
   MM_WHISPER_MODEL_PATH: ${MM_WHISPER_MODEL_PATH:-/models/ggml-small.bin}
   MM_WHISPER_THREADS: ${MM_WHISPER_THREADS:-4}
   MM_TRANSCRIPTION_TIMEOUT_SECONDS: ${MM_TRANSCRIPTION_TIMEOUT_SECONDS:-14400}
+  MM_DIARIZATION_SEGMENTATION_MODEL_PATH: ${MM_DIARIZATION_SEGMENTATION_MODEL_PATH:-/diarization-models/segmentation/model.onnx}
+  MM_DIARIZATION_EMBEDDING_MODEL_PATH: ${MM_DIARIZATION_EMBEDDING_MODEL_PATH:-/diarization-models/embedding/model.onnx}
+  MM_DIARIZATION_THREADS: ${MM_DIARIZATION_THREADS:-4}
+  MM_DIARIZATION_NUM_SPEAKERS: ${MM_DIARIZATION_NUM_SPEAKERS:--1}
+  MM_DIARIZATION_CLUSTER_THRESHOLD: ${MM_DIARIZATION_CLUSTER_THRESHOLD:-0.9}
+  MM_DIARIZATION_TIMEOUT_SECONDS: ${MM_DIARIZATION_TIMEOUT_SECONDS:-7200}
   MM_LOG_LEVEL: ${MM_LOG_LEVEL:-INFO}
 
 services:
@@ -32,6 +38,34 @@ services:
         mv "$$model_path.part" "$$model_path"
     volumes:
       - whisper-models:/models
+
+  diarization-model:
+    image: alpine:3.22
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        segmentation_sha="220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"
+        embedding_sha="1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e4b"
+        segmentation_path="/diarization-models/segmentation/model.onnx"
+        embedding_path="/diarization-models/embedding/model.onnx"
+        mkdir -p /diarization-models/segmentation /diarization-models/embedding
+        if ! [ -f "$$segmentation_path" ] || ! echo "$$segmentation_sha  $$segmentation_path" | sha256sum -c -; then
+          wget -O /tmp/segmentation.tar.bz2 \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
+          tar -xjf /tmp/segmentation.tar.bz2 -C /tmp
+          cp /tmp/sherpa-onnx-pyannote-segmentation-3-0/model.onnx "$$segmentation_path"
+          echo "$$segmentation_sha  $$segmentation_path" | sha256sum -c -
+        fi
+        if ! [ -f "$$embedding_path" ] || ! echo "$$embedding_sha  $$embedding_path" | sha256sum -c -; then
+          wget -O "$$embedding_path.part" \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+          echo "$$embedding_sha  $$embedding_path.part" | sha256sum -c -
+          mv "$$embedding_path.part" "$$embedding_path"
+        fi
+    volumes:
+      - diarization-models:/diarization-models
 
   postgres:
     image: postgres:17-alpine
@@ -93,9 +127,12 @@ services:
         condition: service_healthy
       model:
         condition: service_completed_successfully
+      diarization-model:
+        condition: service_completed_successfully
     volumes:
       - meeting-data:/data
       - whisper-models:/models:ro
+      - diarization-models:/diarization-models:ro
 
   test:
     build:
@@ -109,3 +146,4 @@ volumes:
   postgres-data:
   redis-data:
   whisper-models:
+  diarization-models:
