@@ -115,15 +115,16 @@ class WhisperCppEngine:
                 raise TranscriptionError("Whisper transcription failed") from exc
 
         result: list[TranscribedSegment] = []
-        previous_start = 0
         for item in payload.transcription:
             text = item.text.strip()
             if not text:
                 continue
             start_ms = parse_timestamp_ms(item.timestamps.start)
             end_ms = parse_timestamp_ms(item.timestamps.end)
-            if start_ms < previous_start or end_ms <= start_ms:
+            if end_ms < start_ms:
                 raise TranscriptionError("Whisper returned inconsistent timestamps")
+            if end_ms == start_ms:
+                end_ms = start_ms + 10
             probabilities = [
                 token.probability
                 for token in item.tokens
@@ -137,5 +138,4 @@ class WhisperCppEngine:
                     confidence=fmean(probabilities) if probabilities else None,
                 )
             )
-            previous_start = start_ms
         return result

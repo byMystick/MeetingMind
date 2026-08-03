@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, timedelta
 from pathlib import Path
 from typing import BinaryIO
 
@@ -90,6 +91,38 @@ def create_retry_job(db: Session, meeting: Meeting) -> ProcessingJob:
         raise ValueError("У встречи нет задания для повторного запуска.")
     latest_job = max(meeting.jobs, key=lambda item: item.created_at)
     return create_stage_job(db, meeting, latest_job.stage)
+
+
+def make_stale_job_retryable(
+    db: Session,
+    meeting: Meeting,
+    timeout_seconds: int,
+) -> bool:
+    if meeting.status == "failed":
+        return True
+    if not meeting.jobs:
+        return False
+
+    latest_job = max(meeting.jobs, key=lambda item: item.created_at)
+    if latest_job.status != "running" or latest_job.started_at is None:
+        return False
+
+    started_at = latest_job.started_at
+    if started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=UTC)
+    if utc_now() - started_at <= timedelta(seconds=timeout_seconds):
+        return False
+
+    safe_message = "Предыдущая обработка была прервана. Можно запустить новую попытку."
+    latest_job.status = "failed"
+    latest_job.error_code = "processing_interrupted"
+    latest_job.safe_error_message = safe_message
+    latest_job.finished_at = utc_now()
+    meeting.status = "failed"
+    meeting.error_code = "processing_interrupted"
+    meeting.safe_error_message = safe_message
+    db.commit()
+    return True
 
 
 def create_stage_job(

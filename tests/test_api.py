@@ -1,8 +1,9 @@
 from collections.abc import Generator
+from datetime import timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api import get_enqueue
@@ -10,7 +11,14 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.main import app
 from app.media import LocalStorage, get_storage
-from app.models import Base, MediaAsset, Meeting, TranscriptSegment
+from app.models import (
+    Base,
+    MediaAsset,
+    Meeting,
+    ProcessingJob,
+    TranscriptSegment,
+    utc_now,
+)
 
 
 def test_upload_creates_meeting_and_enqueues_job(tmp_path: Path) -> None:
@@ -102,6 +110,32 @@ def test_upload_creates_meeting_and_enqueues_job(tmp_path: Path) -> None:
         transcribe = client.post(f"/api/meetings/{body['id']}/transcribe")
         assert transcribe.status_code == 200
         assert transcribe.json()["status"] == "transcription_queued"
+        assert queued[-1][0] == "transcribe"
+
+        with session_factory() as db:
+            meeting = db.get(Meeting, body["id"])
+            transcription_job = db.scalar(
+                select(ProcessingJob).where(
+                    ProcessingJob.meeting_id == body["id"],
+                    ProcessingJob.stage == "transcribe",
+                )
+            )
+            assert meeting is not None
+            assert transcription_job is not None
+            meeting.status = "transcribing"
+            transcription_job.status = "running"
+            transcription_job.started_at = utc_now() - timedelta(hours=5)
+            db.commit()
+
+        recovered = client.post(f"/api/meetings/{body['id']}/retry")
+        assert recovered.status_code == 200
+        recovered_body = recovered.json()
+        assert recovered_body["status"] == "transcription_queued"
+        assert max(
+            job["attempt"]
+            for job in recovered_body["jobs"]
+            if job["stage"] == "transcribe"
+        ) == 2
         assert queued[-1][0] == "transcribe"
 
         with session_factory() as db:

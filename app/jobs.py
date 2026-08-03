@@ -28,7 +28,12 @@ def prepare_meeting(meeting_id: str, job_id: str) -> None:
                 raise
 
 
-@dramatiq.actor(max_retries=2, min_backoff=10_000, max_backoff=60_000)
+@dramatiq.actor(
+    max_retries=2,
+    min_backoff=10_000,
+    max_backoff=60_000,
+    time_limit=get_settings().transcription_timeout_seconds * 1000,
+)
 def transcribe_meeting(meeting_id: str, job_id: str) -> None:
     run_transcription(meeting_id, job_id)
 

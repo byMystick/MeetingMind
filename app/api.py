@@ -25,6 +25,7 @@ from app.services import (
     ensure_transcription_job,
     get_meeting,
     list_meetings,
+    make_stale_job_retryable,
     mark_enqueue_failed,
     update_transcript_segment,
 )
@@ -117,12 +118,17 @@ def meetings_show(meeting_id: str, db: Session = Depends(get_db)) -> MeetingDeta
 def meetings_retry(
     meeting_id: str,
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     enqueue: Callable[[str, str, str], None] = Depends(get_enqueue),
 ) -> MeetingDetailOut:
     meeting = get_meeting(db, meeting_id)
     if meeting is None:
         raise HTTPException(status_code=404, detail="Встреча не найдена.")
-    if meeting.status != "failed":
+    if not make_stale_job_retryable(
+        db,
+        meeting,
+        settings.transcription_timeout_seconds,
+    ):
         raise HTTPException(status_code=409, detail="Повтор доступен только после ошибки.")
     job = create_retry_job(db, meeting)
     try:
