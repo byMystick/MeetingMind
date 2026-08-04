@@ -61,6 +61,49 @@ class SpeakerUpdate(BaseModel):
     display_name: str | None = Field(default=None, max_length=100)
 
 
+class FindingEvidenceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    segment_id: str
+
+
+class FindingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    kind: str
+    title: str | None
+    text: str
+    assignee: str | None
+    due_date: str | None
+    review_status: str
+    confidence: float | None
+    edited_by_user: bool
+    sort_order: int
+    evidence: list[FindingEvidenceOut]
+
+
+class AnalysisRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    provider: str
+    model: str
+    prompt_version: str
+    input_revision: str
+    status: str
+    is_stale: bool = False
+    created_at: datetime
+    finished_at: datetime | None
+    findings: list[FindingOut]
+
+
+class FindingUpdate(BaseModel):
+    title: str | None = Field(default=None, max_length=240)
+    text: str | None = Field(default=None, min_length=1, max_length=5000)
+    assignee: str | None = Field(default=None, max_length=160)
+    due_date: str | None = Field(default=None, max_length=40)
+    review_status: str | None = None
+
+
 class DiarizationRequest(BaseModel):
     speaker_count: int = Field(ge=1, le=20)
 
@@ -87,6 +130,7 @@ class MeetingDetailOut(MeetingSummaryOut):
     jobs: list[ProcessingJobOut]
     transcript_segments: list[TranscriptSegmentOut]
     speakers: list[SpeakerOut]
+    analysis_runs: list[AnalysisRunOut]
 
 
 class HealthOut(BaseModel):

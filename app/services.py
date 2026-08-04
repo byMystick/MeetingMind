@@ -7,9 +7,19 @@ from typing import BinaryIO
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.analysis import transcript_revision
 from app.config import Settings
 from app.media import LocalStorage
-from app.models import MediaAsset, Meeting, ProcessingJob, Speaker, TranscriptSegment, utc_now
+from app.models import (
+    AnalysisRun,
+    Finding,
+    MediaAsset,
+    Meeting,
+    ProcessingJob,
+    Speaker,
+    TranscriptSegment,
+    utc_now,
+)
 
 
 def create_meeting(
@@ -80,13 +90,19 @@ def get_meeting(db: Session, meeting_id: str) -> Meeting | None:
         .options(
             selectinload(Meeting.media_assets),
             selectinload(Meeting.jobs),
-            selectinload(Meeting.transcript_segments).selectinload(
-                TranscriptSegment.speaker
-            ),
+            selectinload(Meeting.transcript_segments).selectinload(TranscriptSegment.speaker),
             selectinload(Meeting.speakers),
+            selectinload(Meeting.analysis_runs)
+            .selectinload(AnalysisRun.findings)
+            .selectinload(Finding.evidence),
         )
     )
-    return db.scalar(statement)
+    meeting = db.scalar(statement)
+    if meeting is not None:
+        revision = transcript_revision(meeting.transcript_segments, meeting.speakers)
+        for run in meeting.analysis_runs:
+            run.is_stale = run.input_revision != revision
+    return meeting
 
 
 def create_retry_job(db: Session, meeting: Meeting) -> ProcessingJob:
@@ -147,6 +163,7 @@ def create_stage_job(
         "prepare": "queued",
         "transcribe": "transcription_queued",
         "diarize": "diarization_queued",
+        "analyze": "analysis_queued",
     }[stage]
     meeting.current_stage = stage
     meeting.error_code = None
@@ -189,6 +206,21 @@ def ensure_diarization_job(
     if existing is not None:
         return existing, existing.status == "queued"
     return create_stage_job(db, meeting, "diarize"), True
+
+
+def ensure_analysis_job(db: Session, meeting: Meeting) -> tuple[ProcessingJob, bool]:
+    existing = db.scalar(
+        select(ProcessingJob)
+        .where(
+            ProcessingJob.meeting_id == meeting.id,
+            ProcessingJob.stage == "analyze",
+            ProcessingJob.status.in_(("queued", "running")),
+        )
+        .order_by(ProcessingJob.created_at.desc())
+    )
+    if existing is not None:
+        return existing, existing.status == "queued"
+    return create_stage_job(db, meeting, "analyze"), True
 
 
 def mark_enqueue_failed(db: Session, meeting_id: str, job_id: str) -> None:
@@ -242,3 +274,35 @@ def update_speaker_name(
     db.commit()
     db.refresh(speaker)
     return speaker
+
+
+def update_finding(
+    db: Session,
+    finding_id: str,
+    *,
+    title: str | None,
+    text: str | None,
+    assignee: str | None,
+    due_date: str | None,
+    review_status: str | None,
+) -> Finding | None:
+    finding = db.get(Finding, finding_id)
+    if finding is None:
+        return None
+    if review_status is not None and review_status not in {"proposed", "confirmed", "rejected"}:
+        raise ValueError("Неизвестный статус проверки.")
+    if text is not None:
+        finding.text = text.strip()
+    if title is not None:
+        finding.title = title.strip() or None
+    if assignee is not None:
+        finding.assignee = assignee.strip() or None
+    if due_date is not None:
+        finding.due_date = due_date.strip() or None
+    if review_status is not None:
+        finding.review_status = review_status
+    finding.edited_by_user = True
+    db.commit()
+    return db.scalar(
+        select(Finding).where(Finding.id == finding_id).options(selectinload(Finding.evidence))
+    )

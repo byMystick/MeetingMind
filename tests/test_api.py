@@ -44,8 +44,8 @@ def test_upload_creates_meeting_and_enqueues_job(tmp_path: Path) -> None:
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_storage] = lambda: storage
     app.dependency_overrides[get_settings] = lambda: settings
-    app.dependency_overrides[get_enqueue] = (
-        lambda: lambda stage, meeting_id, job_id: queued.append((stage, meeting_id, job_id))
+    app.dependency_overrides[get_enqueue] = lambda: (
+        lambda stage, meeting_id, job_id: queued.append((stage, meeting_id, job_id))
     )
 
     try:
@@ -132,11 +132,10 @@ def test_upload_creates_meeting_and_enqueues_job(tmp_path: Path) -> None:
         assert recovered.status_code == 200
         recovered_body = recovered.json()
         assert recovered_body["status"] == "transcription_queued"
-        assert max(
-            job["attempt"]
-            for job in recovered_body["jobs"]
-            if job["stage"] == "transcribe"
-        ) == 2
+        assert (
+            max(job["attempt"] for job in recovered_body["jobs"] if job["stage"] == "transcribe")
+            == 2
+        )
         assert queued[-1][0] == "transcribe"
 
         with session_factory() as db:

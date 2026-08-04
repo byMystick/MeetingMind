@@ -14,6 +14,8 @@ from app.media import InvalidMediaError, LocalStorage, UploadTooLargeError, get_
 from app.models import MediaAsset
 from app.schemas import (
     DiarizationRequest,
+    FindingOut,
+    FindingUpdate,
     HealthOut,
     MeetingDetailOut,
     MeetingSummaryOut,
@@ -25,12 +27,14 @@ from app.schemas import (
 from app.services import (
     create_meeting,
     create_retry_job,
+    ensure_analysis_job,
     ensure_diarization_job,
     ensure_transcription_job,
     get_meeting,
     list_meetings,
     make_stale_job_retryable,
     mark_enqueue_failed,
+    update_finding,
     update_speaker_name,
     update_transcript_segment,
 )
@@ -212,6 +216,32 @@ def meetings_diarize(
     return MeetingDetailOut.model_validate(refreshed)
 
 
+@router.post("/api/meetings/{meeting_id}/analyze", response_model=MeetingDetailOut)
+def meetings_analyze(
+    meeting_id: str,
+    db: Session = Depends(get_db),
+    enqueue: Callable[[str, str, str], None] = Depends(get_enqueue),
+) -> MeetingDetailOut:
+    meeting = get_meeting(db, meeting_id)
+    if meeting is None:
+        raise HTTPException(status_code=404, detail="Встреча не найдена.")
+    if meeting.status not in ("transcribed", "diarized", "analyzed"):
+        raise HTTPException(status_code=409, detail="Протокол доступен после расшифровки.")
+    job, should_enqueue = ensure_analysis_job(db, meeting)
+    if should_enqueue:
+        try:
+            enqueue(job.stage, meeting.id, job.id)
+        except Exception as exc:
+            mark_enqueue_failed(db, meeting.id, job.id)
+            raise HTTPException(
+                status_code=503, detail="Не удалось поставить анализ в очередь."
+            ) from exc
+    refreshed = get_meeting(db, meeting.id)
+    if refreshed is None:
+        raise HTTPException(status_code=500, detail="Встреча не найдена после запуска.")
+    return MeetingDetailOut.model_validate(refreshed)
+
+
 @router.patch(
     "/api/transcript-segments/{segment_id}",
     response_model=TranscriptSegmentOut,
@@ -243,6 +273,21 @@ def speaker_update(
     if speaker is None:
         raise HTTPException(status_code=404, detail="Участник не найден.")
     return SpeakerOut.model_validate(speaker)
+
+
+@router.patch("/api/findings/{finding_id}", response_model=FindingOut)
+def finding_update(
+    finding_id: str,
+    payload: FindingUpdate,
+    db: Session = Depends(get_db),
+) -> FindingOut:
+    try:
+        finding = update_finding(db, finding_id, **payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if finding is None:
+        raise HTTPException(status_code=404, detail="Вывод не найден.")
+    return FindingOut.model_validate(finding)
 
 
 @router.get("/api/media/{asset_id}")

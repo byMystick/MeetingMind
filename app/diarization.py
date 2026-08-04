@@ -78,8 +78,9 @@ class SherpaOnnxEngine:
                 ):
                     raise DiarizationError("Expected mono 16 kHz PCM audio")
                 samples = (
-                    np.frombuffer(stream.readframes(stream.getnframes()), dtype=np.int16)
-                    .astype(np.float32)
+                    np.frombuffer(stream.readframes(stream.getnframes()), dtype=np.int16).astype(
+                        np.float32
+                    )
                     / 32768.0
                 )
 

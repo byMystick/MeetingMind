@@ -286,9 +286,7 @@ def test_diarization_assigns_speakers_and_preserves_user_names_on_rerun(
     with session_factory() as db:
         speakers = list(
             db.scalars(
-                select(Speaker)
-                .where(Speaker.meeting_id == meeting_id)
-                .order_by(Speaker.sort_order)
+                select(Speaker).where(Speaker.meeting_id == meeting_id).order_by(Speaker.sort_order)
             )
         )
         assert len(speakers) == 2
@@ -330,9 +328,7 @@ def test_diarization_assigns_speakers_and_preserves_user_names_on_rerun(
             named.id,
             next(
                 speaker.id
-                for speaker in db.scalars(
-                    select(Speaker).where(Speaker.meeting_id == meeting_id)
-                )
+                for speaker in db.scalars(select(Speaker).where(Speaker.meeting_id == meeting_id))
                 if speaker.label == "SPEAKER_01"
             ),
         ]

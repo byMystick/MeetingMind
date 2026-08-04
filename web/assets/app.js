@@ -35,6 +35,9 @@ const statusLabels = {
   diarization_queued: ["Участники в очереди", "working"],
   diarizing: ["Разделение участников", "working"],
   diarized: ["Участники готовы", "ready"],
+  analysis_queued: ["Протокол в очереди", "working"],
+  analyzing: ["Составляем протокол", "working"],
+  analyzed: ["Протокол готов", "ready"],
   failed: ["Ошибка", "failed"],
 };
 
@@ -46,6 +49,8 @@ const stageLabels = {
   transcribed: "Расшифровка готова",
   diarize: "Разделение участников",
   diarized: "Участники определены",
+  analyze: "Анализ встречи",
+  analyzed: "Протокол готов",
 };
 
 function escapeHtml(value) {
@@ -164,6 +169,9 @@ function renderInspector(meeting) {
   )[0];
   const transcript = meeting.transcript_segments || [];
   const speakers = meeting.speakers || [];
+  const analysis = [...(meeting.analysis_runs || [])].sort(
+    (a, b) => new Date(b.created_at) - new Date(a.created_at),
+  )[0];
 
   inspectorContent.innerHTML = `
     <header class="inspector-title">
@@ -232,6 +240,17 @@ function renderInspector(meeting) {
         : ""
     }
     ${
+      ["transcribed", "diarized", "analyzed"].includes(meeting.status)
+        ? `<section class="inspector-block protocol-action-block">
+             <button class="primary-button" data-analyze="${meeting.id}" type="button">
+               ${analysis ? "Составить протокол заново" : "Составить протокол локально"}
+             </button>
+             <p>Резюме и выводы создаются локально. Ничего не отправляется в облако.</p>
+           </section>`
+        : ""
+    }
+    ${analysis?.status === "succeeded" ? renderProtocol(analysis, transcript) : ""}
+    ${
       ["transcribed", "diarization_queued", "diarizing", "diarized"].includes(meeting.status)
         ? `<section class="inspector-block transcript-block">
              <div class="transcript-head">
@@ -264,6 +283,16 @@ function renderInspector(meeting) {
     .querySelector("[data-transcribe]")
     ?.addEventListener("click", transcribeMeeting);
   inspectorContent.querySelector("[data-diarize]")?.addEventListener("click", diarizeMeeting);
+  inspectorContent.querySelector("[data-analyze]")?.addEventListener("click", analyzeMeeting);
+  inspectorContent.querySelectorAll("[data-finding-status]").forEach((button) => {
+    button.addEventListener("click", reviewFinding);
+  });
+  inspectorContent.querySelectorAll("[data-finding-text]").forEach((textarea) => {
+    textarea.addEventListener("change", saveFindingText);
+  });
+  inspectorContent.querySelectorAll("[data-evidence-seek]").forEach((button) => {
+    button.addEventListener("click", seekEvidence);
+  });
   inspectorContent.querySelectorAll("[data-speaker]").forEach((input) => {
     input.addEventListener("change", saveSpeakerName);
   });
@@ -276,6 +305,91 @@ function renderInspector(meeting) {
   inspectorContent.querySelectorAll("[data-reset-segment]").forEach((button) => {
     button.addEventListener("click", resetTranscriptSegment);
   });
+}
+
+const findingLabels = {
+  summary: "Кратко",
+  decision: "Решение",
+  action_item: "Задача",
+  risk: "Риск",
+  open_question: "Открытый вопрос",
+};
+
+function renderProtocol(analysis, transcript) {
+  const groups = analysis.findings
+    .filter((item) => item.review_status !== "rejected")
+    .reduce((result, item) => {
+      (result[item.kind] ||= []).push(item);
+      return result;
+    }, {});
+  return `<section class="inspector-block protocol-block">
+    <div class="transcript-head"><h3>Протокол</h3><span>${analysis.findings.length} выводов</span></div>
+    ${analysis.is_stale ? `<p class="stale-notice">Расшифровка изменилась. Этот протокол устарел — составьте его заново.</p>` : ""}
+    <p class="protocol-meta">${escapeHtml(analysis.model)} · промпт ${escapeHtml(analysis.prompt_version)}</p>
+    ${Object.entries(groups).map(([kind, findings]) => `
+      <div class="finding-group"><h4>${findingLabels[kind] || escapeHtml(kind)}</h4>
+      ${findings.map((finding) => renderFinding(finding, transcript)).join("")}</div>`).join("")}
+  </section>`;
+}
+
+function renderFinding(finding, transcript) {
+  const refs = finding.evidence.map(({ segment_id }) => transcript.find((segment) => segment.id === segment_id)).filter(Boolean);
+  return `<article class="finding" data-review="${finding.review_status}">
+    ${finding.title ? `<strong>${escapeHtml(finding.title)}</strong>` : ""}
+    <textarea rows="2" data-finding-text="${finding.id}" aria-label="Текст вывода">${escapeHtml(finding.text)}</textarea>
+    ${finding.assignee || finding.due_date ? `<small>${escapeHtml([finding.assignee, finding.due_date].filter(Boolean).join(" · "))}</small>` : ""}
+    <div class="evidence-list">${refs.map((segment) => `<button type="button" data-evidence-seek="${segment.start_ms}" data-evidence-segment="${segment.id}">${formatDuration(segment.start_ms)}</button>`).join("")}</div>
+    <div class="finding-actions">
+      <button type="button" data-finding-status="confirmed" data-finding-id="${finding.id}" ${finding.review_status === "confirmed" ? "disabled" : ""}>✓ Подтвердить</button>
+      <button type="button" data-finding-status="rejected" data-finding-id="${finding.id}">Отклонить</button>
+    </div>
+  </article>`;
+}
+
+async function analyzeMeeting(event) {
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.textContent = "Ставим в очередь…";
+  try {
+    const meeting = await api(`/api/meetings/${button.dataset.analyze}/analyze`, { method: "POST" });
+    renderInspector(meeting);
+    await loadMeetings({ silent: true });
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = error.message;
+  }
+}
+
+async function reviewFinding(event) {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await api(`/api/findings/${button.dataset.findingId}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ review_status: button.dataset.findingStatus }),
+    });
+    await openMeeting(state.selectedId, { keepOpen: true });
+  } catch (error) { button.textContent = error.message; }
+}
+
+async function saveFindingText(event) {
+  const textarea = event.currentTarget;
+  textarea.disabled = true;
+  try {
+    await api(`/api/findings/${textarea.dataset.findingText}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: textarea.value }),
+    });
+  } catch (error) { textarea.value = error.message; }
+  textarea.disabled = false;
+}
+
+function seekEvidence(event) {
+  const segment = inspectorContent.querySelector(`[data-segment="${event.currentTarget.dataset.evidenceSegment}"]`);
+  segment?.closest(".transcript-segment")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  seekTranscript({ currentTarget: { dataset: { seek: event.currentTarget.dataset.evidenceSeek } } });
+  segment?.closest(".transcript-segment")?.classList.add("is-evidence");
+  window.setTimeout(() => segment?.closest(".transcript-segment")?.classList.remove("is-evidence"), 1600);
 }
 
 function renderSpeaker(speaker) {

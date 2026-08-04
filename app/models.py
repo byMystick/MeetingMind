@@ -67,6 +67,9 @@ class Meeting(Base):
         cascade="all, delete-orphan",
         order_by="Speaker.sort_order",
     )
+    analysis_runs: Mapped[list[AnalysisRun]] = relationship(
+        back_populates="meeting", cascade="all, delete-orphan"
+    )
 
 
 class MediaAsset(Base):
@@ -77,9 +80,7 @@ class MediaAsset(Base):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    meeting_id: Mapped[str] = mapped_column(
-        ForeignKey("meetings.id", ondelete="CASCADE")
-    )
+    meeting_id: Mapped[str] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(32))
     original_name: Mapped[str | None] = mapped_column(String(255))
     storage_key: Mapped[str] = mapped_column(String(500))
@@ -97,9 +98,7 @@ class ProcessingJob(Base):
     __table_args__ = (Index("ix_processing_jobs_meeting_id", "meeting_id"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    meeting_id: Mapped[str] = mapped_column(
-        ForeignKey("meetings.id", ondelete="CASCADE")
-    )
+    meeting_id: Mapped[str] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"))
     stage: Mapped[str] = mapped_column(String(32), default="prepare")
     status: Mapped[str] = mapped_column(String(24), default="queued")
     attempt: Mapped[int] = mapped_column(Integer, default=1)
@@ -121,12 +120,8 @@ class TranscriptSegment(Base):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    meeting_id: Mapped[str] = mapped_column(
-        ForeignKey("meetings.id", ondelete="CASCADE")
-    )
-    speaker_id: Mapped[str | None] = mapped_column(
-        ForeignKey("speakers.id", ondelete="SET NULL")
-    )
+    meeting_id: Mapped[str] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"))
+    speaker_id: Mapped[str | None] = mapped_column(ForeignKey("speakers.id", ondelete="SET NULL"))
     sequence: Mapped[int] = mapped_column(Integer)
     start_ms: Mapped[int] = mapped_column(BigInteger)
     end_ms: Mapped[int] = mapped_column(BigInteger)
@@ -140,6 +135,9 @@ class TranscriptSegment(Base):
 
     meeting: Mapped[Meeting] = relationship(back_populates="transcript_segments")
     speaker: Mapped[Speaker | None] = relationship(back_populates="transcript_segments")
+    finding_evidence: Mapped[list[FindingEvidence]] = relationship(
+        back_populates="segment", cascade="all, delete-orphan"
+    )
 
 
 class Speaker(Base):
@@ -150,9 +148,7 @@ class Speaker(Base):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    meeting_id: Mapped[str] = mapped_column(
-        ForeignKey("meetings.id", ondelete="CASCADE")
-    )
+    meeting_id: Mapped[str] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"))
     label: Mapped[str] = mapped_column(String(32))
     display_name: Mapped[str | None] = mapped_column(String(100))
     sort_order: Mapped[int] = mapped_column(Integer)
@@ -162,6 +158,68 @@ class Speaker(Base):
     )
 
     meeting: Mapped[Meeting] = relationship(back_populates="speakers")
-    transcript_segments: Mapped[list[TranscriptSegment]] = relationship(
-        back_populates="speaker"
+    transcript_segments: Mapped[list[TranscriptSegment]] = relationship(back_populates="speaker")
+
+
+class AnalysisRun(Base):
+    __tablename__ = "analysis_runs"
+    __table_args__ = (Index("ix_analysis_runs_meeting_id", "meeting_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    meeting_id: Mapped[str] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"))
+    provider: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(120))
+    prompt_version: Mapped[str] = mapped_column(String(32))
+    input_revision: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(24), default="running")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    meeting: Mapped[Meeting] = relationship(back_populates="analysis_runs")
+    findings: Mapped[list[Finding]] = relationship(
+        back_populates="analysis_run", cascade="all, delete-orphan", order_by="Finding.sort_order"
     )
+
+    @property
+    def is_stale(self) -> bool:
+        return getattr(self, "_is_stale", False)
+
+    @is_stale.setter
+    def is_stale(self, value: bool) -> None:
+        self._is_stale = value
+
+
+class Finding(Base):
+    __tablename__ = "findings"
+    __table_args__ = (Index("ix_findings_analysis_run_id", "analysis_run_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    analysis_run_id: Mapped[str] = mapped_column(ForeignKey("analysis_runs.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str | None] = mapped_column(String(240))
+    text: Mapped[str] = mapped_column(Text)
+    assignee: Mapped[str | None] = mapped_column(String(160))
+    due_date: Mapped[str | None] = mapped_column(String(40))
+    review_status: Mapped[str] = mapped_column(String(24), default="proposed")
+    confidence: Mapped[float | None] = mapped_column(Float)
+    edited_by_user: Mapped[bool] = mapped_column(default=False)
+    sort_order: Mapped[int] = mapped_column(Integer)
+
+    analysis_run: Mapped[AnalysisRun] = relationship(back_populates="findings")
+    evidence: Mapped[list[FindingEvidence]] = relationship(
+        back_populates="finding", cascade="all, delete-orphan"
+    )
+
+
+class FindingEvidence(Base):
+    __tablename__ = "finding_evidence"
+
+    finding_id: Mapped[str] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), primary_key=True
+    )
+    segment_id: Mapped[str] = mapped_column(
+        ForeignKey("transcript_segments.id", ondelete="CASCADE"), primary_key=True
+    )
+
+    finding: Mapped[Finding] = relationship(back_populates="evidence")
+    segment: Mapped[TranscriptSegment] = relationship(back_populates="finding_evidence")

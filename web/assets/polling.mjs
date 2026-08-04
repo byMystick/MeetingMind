@@ -5,6 +5,8 @@ const PROCESSING_STATUSES = new Set([
   "transcribing",
   "diarization_queued",
   "diarizing",
+  "analysis_queued",
+  "analyzing",
 ]);
 
 export function shouldRefreshSelected(previousStatus, currentStatus) {

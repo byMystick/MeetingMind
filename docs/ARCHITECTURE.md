@@ -5,7 +5,7 @@
 Первая версия — модульный монолит с отдельным фоновым worker. Это даёт чёткие
 границы кода без преждевременного дробления на микросервисы.
 
-Фактический стек этапов 1–3:
+Фактический стек этапов 1–4:
 
 - FastAPI и синхронный SQLAlchemy 2;
 - PostgreSQL 17 и миграции Alembic;
@@ -14,6 +14,7 @@
 - отдельный worker с FFmpeg/FFprobe;
 - `whisper.cpp` 1.9.1 за адаптером `WhisperCppEngine` и модель Whisper `small`;
 - `sherpa-onnx` 1.13.2 за адаптером `SherpaOnnxEngine`;
+- локальный Ollama за адаптером `OllamaAnalysisEngine`, модель `qwen2.5-coder:7b`;
 - HTML, CSS и JavaScript без внешних runtime-зависимостей;
 - Docker Compose для локального запуска.
 
@@ -30,7 +31,7 @@ Web UI ──► HTTP API ──► PostgreSQL
                          ├─ FFmpeg
                          ├─ распознавание речи
                          ├─ диаризация
-                         └─ структурированный анализ
+                         └─ структурированный анализ ──► Ollama на локальном хосте
 ```
 
 ## Компоненты

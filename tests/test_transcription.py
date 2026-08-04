@@ -99,9 +99,7 @@ def test_whisper_cpp_engine_normalizes_zero_length_segment(
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    engine = WhisperCppEngine(
-        Settings(_env_file=None, whisper_model_path=model_path)
-    )
+    engine = WhisperCppEngine(Settings(_env_file=None, whisper_model_path=model_path))
 
     segments = engine.transcribe(audio_path, "ru")
 
@@ -148,9 +146,7 @@ def test_whisper_cpp_engine_allows_overlapping_segments(
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    engine = WhisperCppEngine(
-        Settings(_env_file=None, whisper_model_path=model_path)
-    )
+    engine = WhisperCppEngine(Settings(_env_file=None, whisper_model_path=model_path))
 
     segments = engine.transcribe(audio_path, "ru")
 

@@ -13,6 +13,8 @@ test("keeps refreshing while processing is active", () => {
   assert.equal(shouldRefreshSelected("transcribing", "transcribed"), true);
   assert.equal(shouldRefreshSelected("diarization_queued", "diarizing"), true);
   assert.equal(shouldRefreshSelected("diarizing", "diarized"), true);
+  assert.equal(shouldRefreshSelected("analysis_queued", "analyzing"), true);
+  assert.equal(shouldRefreshSelected("analyzing", "analyzed"), true);
 });
 
 test("does not recreate a settled inspector on every poll", () => {

@@ -499,6 +499,30 @@ h2 {
   text-transform: uppercase;
 }
 
+.protocol-action-block p,
+.protocol-meta {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.protocol-action-block .primary-button { width: 100%; justify-content: center; }
+.stale-notice { padding: 11px 13px; border-left: 2px solid var(--accent); background: var(--accent-soft); color: var(--muted-strong); font-size: 11px; line-height: 1.5; }
+.finding-group { margin-top: 22px; }
+.finding-group h4 { margin: 0 0 9px; color: var(--accent); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
+.finding { padding: 13px 0; border-top: 1px solid var(--line); }
+.finding > strong { display: block; margin-bottom: 6px; font-size: 12px; }
+.finding > textarea { width: 100%; margin: 0; padding: 0; resize: vertical; border: 0; background: transparent; color: var(--muted-strong); font-size: 11px; line-height: 1.6; }
+.finding > textarea:focus { outline: 0; color: var(--ink); }
+.finding > small { display: block; margin-top: 7px; color: var(--muted); }
+.evidence-list, .finding-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.evidence-list button, .finding-actions button { padding: 5px 8px; border: 0; border-radius: 7px; background: var(--surface-soft); color: var(--muted-strong); cursor: pointer; font-size: 9px; }
+.evidence-list button { color: var(--accent); }
+.finding-actions button:disabled { color: var(--success); cursor: default; }
+.transcript-segment { transition: background 220ms ease; }
+.transcript-segment.is-evidence { background: var(--accent-soft); }
+
 .detail-list {
   display: grid;
   gap: 13px;
