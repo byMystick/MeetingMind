@@ -98,6 +98,7 @@ async function api(url, options) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.detail || "Сервис временно недоступен.");
   }
+  if (response.status === 204) return null;
   return response.json();
 }
 
@@ -171,7 +172,8 @@ function renderInspector(meeting) {
   const speakers = meeting.speakers || [];
   const analysis = [...(meeting.analysis_runs || [])].sort(
     (a, b) => new Date(b.created_at) - new Date(a.created_at),
-  )[0];
+  ).find((run) => run.status === "succeeded");
+  const hasActiveJob = meeting.jobs.some((job) => ["queued", "running"].includes(job.status));
 
   inspectorContent.innerHTML = `
     <header class="inspector-title">
@@ -250,6 +252,7 @@ function renderInspector(meeting) {
         : ""
     }
     ${analysis?.status === "succeeded" ? renderProtocol(analysis, transcript) : ""}
+    ${analysis?.status === "succeeded" && !analysis.is_stale ? renderExportActions(meeting) : ""}
     ${
       ["transcribed", "diarization_queued", "diarizing", "diarized"].includes(meeting.status)
         ? `<section class="inspector-block transcript-block">
@@ -276,6 +279,7 @@ function renderInspector(meeting) {
            </section>`
         : ""
     }
+    ${!hasActiveJob ? renderDeleteActions(meeting) : ""}
   `;
 
   inspectorContent.querySelector("[data-retry]")?.addEventListener("click", retryMeeting);
@@ -305,6 +309,64 @@ function renderInspector(meeting) {
   inspectorContent.querySelectorAll("[data-reset-segment]").forEach((button) => {
     button.addEventListener("click", resetTranscriptSegment);
   });
+  inspectorContent.querySelector("[data-delete-start]")?.addEventListener("click", beginDeleteMeeting);
+  inspectorContent.querySelector("[data-delete-cancel]")?.addEventListener("click", cancelDeleteMeeting);
+  inspectorContent.querySelector("[data-delete-confirm]")?.addEventListener("click", deleteMeeting);
+}
+
+function renderExportActions(meeting) {
+  return `<section class="inspector-block export-block">
+    <div>
+      <h3>Экспорт</h3>
+      <p>Подтверждённые и предложенные выводы разделены; отклонённые не попадут в файл.</p>
+    </div>
+    <div class="export-actions">
+      <a href="/api/meetings/${meeting.id}/export?format=markdown" download>Markdown</a>
+      <a href="/api/meetings/${meeting.id}/export?format=json" download>JSON</a>
+    </div>
+  </section>`;
+}
+
+function renderDeleteActions(meeting) {
+  return `<section class="inspector-block danger-block">
+    <div>
+      <h3>Удаление</h3>
+      <p>Встреча, расшифровка, протокол и оба медиафайла будут удалены с этого компьютера.</p>
+    </div>
+    <button class="danger-link" type="button" data-delete-start="${meeting.id}">Удалить встречу</button>
+    <div class="delete-confirmation" data-delete-confirmation hidden>
+      <strong>Удалить без возможности восстановления?</strong>
+      <div>
+        <button class="secondary-button" type="button" data-delete-cancel>Отмена</button>
+        <button class="danger-button" type="button" data-delete-confirm="${meeting.id}">Удалить навсегда</button>
+      </div>
+    </div>
+  </section>`;
+}
+
+function beginDeleteMeeting(event) {
+  event.currentTarget.hidden = true;
+  inspectorContent.querySelector("[data-delete-confirmation]").hidden = false;
+}
+
+function cancelDeleteMeeting() {
+  inspectorContent.querySelector("[data-delete-confirmation]").hidden = true;
+  inspectorContent.querySelector("[data-delete-start]").hidden = false;
+}
+
+async function deleteMeeting(event) {
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.textContent = "Удаляем…";
+  try {
+    await api(`/api/meetings/${button.dataset.deleteConfirm}`, { method: "DELETE" });
+    state.selectedId = null;
+    closeInspector();
+    await loadMeetings();
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = error.message;
+  }
 }
 
 const findingLabels = {

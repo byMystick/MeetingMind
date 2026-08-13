@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from redis import Redis
 from sqlalchemy import text
@@ -9,6 +9,13 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import get_db
+from app.exports import (
+    ExportUnavailableError,
+    build_meeting_export,
+    export_filename,
+    render_json,
+    render_markdown,
+)
 from app.jobs import enqueue_job
 from app.media import InvalidMediaError, LocalStorage, UploadTooLargeError, get_storage
 from app.models import MediaAsset
@@ -27,6 +34,7 @@ from app.schemas import (
 from app.services import (
     create_meeting,
     create_retry_job,
+    delete_meeting,
     ensure_analysis_job,
     ensure_diarization_job,
     ensure_transcription_job,
@@ -121,6 +129,53 @@ def meetings_show(meeting_id: str, db: Session = Depends(get_db)) -> MeetingDeta
     if meeting is None:
         raise HTTPException(status_code=404, detail="Встреча не найдена.")
     return MeetingDetailOut.model_validate(meeting)
+
+
+@router.get("/api/meetings/{meeting_id}/export")
+def meetings_export(
+    meeting_id: str,
+    format: str,
+    db: Session = Depends(get_db),
+) -> Response:
+    meeting = get_meeting(db, meeting_id)
+    if meeting is None:
+        raise HTTPException(status_code=404, detail="Встреча не найдена.")
+    try:
+        document = build_meeting_export(meeting)
+    except ExportUnavailableError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if format == "json":
+        content = render_json(document)
+        media_type = "application/json"
+        filename = export_filename(meeting.title, "json")
+    elif format == "markdown":
+        content = render_markdown(document)
+        media_type = "text/markdown"
+        filename = export_filename(meeting.title, "md")
+    else:
+        raise HTTPException(status_code=422, detail="Доступны форматы markdown и json.")
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.delete("/api/meetings/{meeting_id}", status_code=status.HTTP_204_NO_CONTENT)
+def meetings_delete(
+    meeting_id: str,
+    db: Session = Depends(get_db),
+    storage: LocalStorage = Depends(get_storage),
+) -> Response:
+    meeting = get_meeting(db, meeting_id)
+    if meeting is None:
+        raise HTTPException(status_code=404, detail="Встреча не найдена.")
+    try:
+        delete_meeting(db, storage, meeting)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/api/meetings/{meeting_id}/retry", response_model=MeetingDetailOut)

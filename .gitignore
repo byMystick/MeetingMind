@@ -13,6 +13,7 @@ uploads/
 exports/
 models/
 video/
+backups/
 benchmark-output/
 *.mp3
 *.wav

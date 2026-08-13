@@ -251,6 +251,95 @@ h2 {
   color: var(--muted-strong);
 }
 
+.export-block,
+.danger-block {
+  display: grid;
+  gap: 16px;
+}
+
+.export-block p,
+.danger-block p {
+  max-width: 34rem;
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.export-actions {
+  display: flex;
+  gap: 9px;
+}
+
+.export-actions a {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.export-actions a:hover {
+  border-color: rgba(231, 165, 54, 0.45);
+  background: var(--accent-soft);
+}
+
+.danger-block {
+  margin-top: 28px;
+  border-bottom: 0;
+}
+
+.danger-link {
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--danger);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.delete-confirmation {
+  padding: 15px;
+  border-left: 2px solid var(--danger);
+  background: rgba(229, 126, 113, 0.08);
+}
+
+.delete-confirmation strong {
+  display: block;
+  margin-bottom: 13px;
+  font-size: 12px;
+}
+
+.delete-confirmation > div {
+  display: flex;
+  gap: 9px;
+}
+
+.danger-button {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--danger);
+  color: #26100d;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.danger-button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
 .meeting-section {
   margin-top: 82px;
 }

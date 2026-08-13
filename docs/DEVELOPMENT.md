@@ -85,3 +85,6 @@ API автоматически выполняет `alembic upgrade head` пер�
 ```bash
 docker compose run --rm api alembic revision --autogenerate -m "описание"
 ```
+
+Резервное копирование, восстановление и безопасное обновление описаны в
+[`OPERATIONS.md`](OPERATIONS.md).

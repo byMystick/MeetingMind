@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -27,6 +29,12 @@ class StoredUpload:
     mime_type: str
     size_bytes: int
     sha256: str
+
+
+@dataclass(frozen=True)
+class QuarantinedMeeting:
+    original_path: Path
+    quarantine_path: Path
 
 
 def detect_media(header: bytes) -> DetectedMedia:
@@ -106,6 +114,22 @@ class LocalStorage:
 
     def delete(self, storage_key: str) -> None:
         self.path_for(storage_key).unlink(missing_ok=True)
+
+    def quarantine_meeting(self, meeting_id: str) -> QuarantinedMeeting | None:
+        original = self.path_for(f"meetings/{meeting_id}")
+        if not original.exists():
+            return None
+        quarantine = self.path_for(f".trash/{meeting_id}-{uuid.uuid4()}")
+        quarantine.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(original, quarantine)
+        return QuarantinedMeeting(original_path=original, quarantine_path=quarantine)
+
+    def restore_meeting(self, quarantined: QuarantinedMeeting) -> None:
+        quarantined.original_path.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(quarantined.quarantine_path, quarantined.original_path)
+
+    def purge_meeting(self, quarantined: QuarantinedMeeting) -> None:
+        shutil.rmtree(quarantined.quarantine_path)
 
 
 def get_storage() -> LocalStorage:

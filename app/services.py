@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, timedelta
 from pathlib import Path
 from typing import BinaryIO
@@ -20,6 +21,8 @@ from app.models import (
     TranscriptSegment,
     utc_now,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def create_meeting(
@@ -103,6 +106,33 @@ def get_meeting(db: Session, meeting_id: str) -> Meeting | None:
         for run in meeting.analysis_runs:
             run.is_stale = run.input_revision != revision
     return meeting
+
+
+def delete_meeting(db: Session, storage: LocalStorage, meeting: Meeting) -> None:
+    active_job = next(
+        (job for job in meeting.jobs if job.status in {"queued", "running"}), None
+    )
+    if active_job is not None:
+        raise ValueError("Дождитесь завершения текущей обработки перед удалением.")
+
+    quarantined = storage.quarantine_meeting(meeting.id)
+    try:
+        db.delete(meeting)
+        db.commit()
+    except Exception:
+        db.rollback()
+        if quarantined is not None:
+            storage.restore_meeting(quarantined)
+        raise
+
+    if quarantined is not None:
+        try:
+            storage.purge_meeting(quarantined)
+        except OSError:
+            logger.exception(
+                "Failed to purge quarantined meeting media meeting_id=%s stage=delete attempt=1",
+                meeting.id,
+            )
 
 
 def create_retry_job(db: Session, meeting: Meeting) -> ProcessingJob:
