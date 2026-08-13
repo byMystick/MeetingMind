@@ -22,10 +22,26 @@ done
 restart_services() {
   docker compose up -d api worker >/dev/null
 }
-trap restart_services EXIT
+
+destructive_restore_started=0
+handle_restore_failure() {
+  exit_code=$?
+  if [[ $exit_code -eq 0 ]]; then
+    return
+  fi
+  if [[ $destructive_restore_started -eq 0 ]]; then
+    printf 'Restore stopped before replacing data; restarting the existing services.\n' >&2
+    restart_services || true
+  else
+    printf 'Restore failed after data replacement began. API and worker remain stopped.\n' >&2
+    printf 'Fix the cause and repeat the restore from the same verified backup.\n' >&2
+  fi
+}
+trap handle_restore_failure EXIT
 
 docker compose stop worker api
-docker compose up -d postgres redis
+docker compose up -d --wait postgres redis
+destructive_restore_started=1
 docker compose exec -T postgres \
   psql -U meetingmind -d meetingmind -v ON_ERROR_STOP=1 \
   -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
