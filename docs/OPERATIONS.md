@@ -69,3 +69,7 @@ curl http://localhost:8000/ready
 ```
 
 Не используйте `docker compose down -v`: эта команда удаляет рабочие volumes.
+
+На сервере `.env` задаёт `COMPOSE_FILE=docker-compose.yml:docker-compose.server.yml`,
+поэтому те же команды backup/restore/update автоматически используют серверный
+overlay. Отдельно указывать `-f` в каждой команде не требуется.

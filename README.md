@@ -40,6 +40,7 @@ MeetingMind — личный сервис, который превращает �
 - [Решения и открытые вопросы](docs/DECISIONS.md)
 - [Безопасность и приватность](docs/SECURITY.md)
 - [Локальная разработка](docs/DEVELOPMENT.md)
+- [Развёртывание на сервере с доменом](docs/SERVER_DEPLOYMENT.md)
 - [Эксплуатация, резервные копии и обновление](docs/OPERATIONS.md)
 - [Бенчмарк распознавания](docs/ASR_BENCHMARK.md)
 - [Бенчмарк диаризации](docs/DIARIZATION_BENCHMARK.md)

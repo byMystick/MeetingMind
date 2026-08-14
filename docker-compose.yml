@@ -76,7 +76,7 @@ services:
     environment:
       POSTGRES_DB: meetingmind
       POSTGRES_USER: meetingmind
-      POSTGRES_PASSWORD: meetingmind
+      POSTGRES_PASSWORD: ${MM_POSTGRES_PASSWORD:-meetingmind}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U meetingmind -d meetingmind"]
       interval: 3s

@@ -1,0 +1,9 @@
+{$MEETINGMIND_DOMAIN} {
+	encode zstd gzip
+
+	basic_auth argon2id {
+		{$MEETINGMIND_USER} {$MEETINGMIND_PASSWORD_HASH}
+	}
+
+	reverse_proxy 127.0.0.1:{$MEETINGMIND_PORT}
+}
